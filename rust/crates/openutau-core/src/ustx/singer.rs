@@ -283,6 +283,20 @@ pub trait Singer: Send + Sync + Any {
     fn load_portrait(&self) -> Option<Vec<u8>> {
         None
     }
+    /// `LipSyncPortraits`: viseme to portrait file, relative to the voicebank.
+    fn lip_sync_portraits(&self) -> HashMap<String, String> {
+        HashMap::new()
+    }
+    /// `LipSyncAvatars`: viseme to icon file, relative to the voicebank.
+    fn lip_sync_avatars(&self) -> HashMap<String, String> {
+        HashMap::new()
+    }
+    fn load_lip_sync_portrait(&self, _viseme: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn load_lip_sync_avatar(&self, _viseme: &str) -> Option<Vec<u8>> {
+        None
+    }
     fn load_sample(&self) -> Option<Vec<u8>> {
         None
     }

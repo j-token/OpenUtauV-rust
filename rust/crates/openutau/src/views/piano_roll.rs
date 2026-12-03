@@ -5175,16 +5175,28 @@ impl Render for PianoRoll {
             window.set_window_title(&title);
             self.title = title;
         }
-        let (show_portrait, show_icon, background_image) = {
+        let (show_portrait, show_icon, background_image, lip_sync, lip_sync_smooth) = {
             let prefs = preferences::get();
             let image = Some(std::path::PathBuf::from(&prefs.piano_roll_background_image))
                 .filter(|path| !prefs.piano_roll_background_image.is_empty() && path.is_file())
                 .map(|path| (path, prefs.piano_roll_background_opacity.clamp(0.0, 1.0) as f32));
-            (prefs.show_portrait, prefs.show_icon, image)
+            (prefs.show_portrait, prefs.show_icon, image, prefs.lip_sync_enabled, prefs.lip_sync_interpolation)
         };
         let singer = self.vm.part(project).and_then(|part| project.tracks.get(part.track_no)).and_then(|track| track.singer_ref.as_ref());
         self.singer_images.update(singer, show_portrait, show_icon);
         if self.singer_images.is_loading() {
+            window.request_animation_frame();
+        }
+        let now = std::time::Instant::now();
+        let viseme = if lip_sync {
+            let part = self.vm.part(project);
+            let rel_tick = self.play_pos_tick - part.map_or(0, |part| part.position);
+            portrait::compute_viseme(&project.time_axis, part, rel_tick, main.playback().is_playing())
+        } else {
+            None
+        };
+        self.singer_images.update_lip_sync(viseme, lip_sync_smooth, now);
+        if self.singer_images.is_blending() {
             window.request_animation_frame();
         }
         let (mut background, behind_portrait) = self.scene(project, main, &layout, window);
@@ -5203,19 +5215,36 @@ impl Render for PianoRoll {
         });
         // `PortraitImage` sits at the top right of the notes canvas, 100 px from its right edge.
         // Its `Canvas` does not clip, so a tall portrait goes on behind the expressions.
-        let portrait = self.singer_images.portrait.as_ref().filter(|_| self.vm.part(project).is_some()).map(|portrait| {
-            gpui::img(portrait.image.clone())
-                .absolute()
-                .left(px(notes.x + notes.w - portrait.width - 100.0))
-                .top(px(notes.y))
-                .w(px(portrait.width))
-                .h(px(portrait.height))
-                .opacity(portrait.opacity)
-        });
+        let has_part = self.vm.part(project).is_some();
+        let portrait: Vec<_> = self
+            .singer_images
+            .portrait_layers(now)
+            .into_iter()
+            .filter(|_| has_part)
+            .map(|(portrait, alpha)| {
+                gpui::img(portrait.image.clone())
+                    .absolute()
+                    .left(px(notes.x + notes.w - portrait.width - 100.0))
+                    .top(px(notes.y))
+                    .w(px(portrait.width))
+                    .h(px(portrait.height))
+                    .opacity(portrait.opacity * alpha)
+            })
+            .collect();
         // A 50 px image filling a 48 px border at the top left, below the track accent.
-        let avatar = self.singer_images.avatar.as_ref().map(|avatar| {
-            div().absolute().left(px(TRACK_ACCENT_WIDTH)).top(px(ROW)).w(px(48.0)).h(px(48.0)).overflow_hidden().child(
-                gpui::img(avatar.clone()).absolute().left(px(-1.0)).top(px(-1.0)).w(px(50.0)).h(px(50.0)).object_fit(gpui::ObjectFit::Cover),
+        let avatar_layers = self.singer_images.avatar_layers(now);
+        let avatar = (!avatar_layers.is_empty()).then(|| {
+            div().absolute().left(px(TRACK_ACCENT_WIDTH)).top(px(ROW)).w(px(48.0)).h(px(48.0)).overflow_hidden().children(
+                avatar_layers.into_iter().map(|(avatar, alpha)| {
+                    gpui::img(avatar)
+                        .absolute()
+                        .left(px(-1.0))
+                        .top(px(-1.0))
+                        .w(px(50.0))
+                        .h(px(50.0))
+                        .object_fit(gpui::ObjectFit::Cover)
+                        .opacity(alpha)
+                }),
             )
         });
         let menu_items = menus::piano_roll_menu(main.strings());
