@@ -4,18 +4,21 @@
 //! UtauV: `OpenUtau/Views/PreferencesDialog.axaml`, `OpenUtau/Controls/NumberSlider.axaml`.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, FocusHandle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, PathPromptOptions, ScrollHandle, SharedString, Window,
+    canvas, div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, ElementInputHandler, EntityInputHandler,
+    FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions, Pixels, Point, ScrollHandle,
+    SharedString, UTF16Selection, Window,
 };
 use openutau_audio::audio::AudioOutputDevice;
 use openutau_core::util::path_manager::PathManager;
 use openutau_core::util::preferences::{self, SerializablePreferences};
 
 use super::drop_down::{self, DropDown};
+use super::text_box::{TextBox, TextBoxKey};
 use super::widgets::{
     self, button, check_box, combo_box, label, row_label, slider, slider_enabled, slider_value_at,
     text_line_height, toggle_switch, BoundsCell, ClickHandler, Look, CONTROL_HEIGHT, FONT_SIZE, TOGGLE_HEIGHT,
@@ -647,6 +650,15 @@ pub struct PreferencesDialog {
     audio_devices: Vec<AudioOutputDevice>,
     audio_device: Option<usize>,
     theme_names: Vec<String>,
+    /// The `NumberSlider` whose value box has the focus, and its text.
+    value_edit: Option<(Fader, TextBox)>,
+    value_box_bounds: HashMap<Fader, BoundsCell>,
+}
+
+/// `NumberSlider.CommitInput`: a number is clamped to the slider's range; other text keeps the value.
+fn parse_number_slider_input(fader: Fader, text: &str) -> Option<f64> {
+    let (min, max, _) = fader.range();
+    text.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(min, max))
 }
 
 /// `ThemeManager.GetAvailableThemes`.
@@ -688,6 +700,8 @@ pub fn open(owner: &Window, cx: &mut App, look: Look, on_changed: OnChanged, on_
             audio_devices,
             audio_device,
             theme_names: available_themes(),
+            value_edit: None,
+            value_box_bounds: HashMap::new(),
         }
     });
 }
@@ -703,6 +717,37 @@ impl PreferencesDialog {
         drop(prefs);
         (self.on_changed)(cx);
         cx.notify();
+    }
+
+    /// `ValueBoxLostFocus` and Enter: the typed number becomes the value.
+    fn commit_value_edit(&mut self, cx: &mut Context<Self>) {
+        let Some((fader, text_box)) = self.value_edit.take() else {
+            return;
+        };
+        if let Some(value) = parse_number_slider_input(fader, &text_box.text) {
+            self.change(cx, |prefs| fader.set(prefs, value));
+        }
+        cx.notify();
+    }
+
+    fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, text_box)) = self.value_edit.as_mut() else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "enter" => self.commit_value_edit(cx),
+            "escape" => {
+                self.value_edit = None;
+                cx.notify();
+            }
+            _ => {
+                if text_box.key(event, cx) == TextBoxKey::Ignored {
+                    return;
+                }
+                cx.notify();
+            }
+        }
+        cx.stop_propagation();
     }
 
     fn heading(&self, key: &'static str, margin_top: f32) -> AnyElement {
@@ -938,26 +983,62 @@ impl PreferencesDialog {
     }
 
     /// UtauV `NumberSlider`, `ColumnDefinitions="*,12,54,12,*"`: the label, the value in a 54x24
-    /// box and the slider. Right-clicking the row restores its `Default`. The value box shows
-    /// the value but takes no typing.
-    fn number_slider_row(&mut self, key: &'static str, fader: Fader, margin_top: f32, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// box and the slider. Right-clicking the row restores its `Default`. A click in the value
+    /// box edits it; Enter or leaving the box commits a number, Escape drops the typing.
+    fn number_slider_row(&mut self, key: &'static str, fader: Fader, margin_top: f32, enabled: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let look = self.look;
         let theme = look.theme;
         let value = fader.value(&preferences::get());
         let radius = crate::theme::ui_corner_radius();
         let color = if enabled { theme.foreground } else { theme.foreground_disabled };
         let slider = self.fader_slider(fader, value, enabled, cx).flex_1().min_w_0().mt(px(widgets::centered(NUMBER_SLIDER_HEIGHT, CONTROL_HEIGHT)));
-        let value_box = div()
+        let probe = self.value_box_bounds.entry(fader).or_default().clone();
+        let editing = self.value_edit.as_ref().filter(|(edited, _)| *edited == fader).map(|(_, text_box)| text_box);
+        let mut value_box = div()
+            .id(SharedString::from(format!("value-{fader:?}")))
+            .relative()
             .flex_none()
             .w(px(54.0))
             .h(px(NUMBER_SLIDER_HEIGHT))
-            .pl(px(4.0))
             .rounded(px(radius))
             .border_1()
-            .border_color(look.border())
+            .border_color(if editing.is_some() { theme.accent1 } else { look.border() })
             .bg(theme.background)
             .overflow_hidden()
-            .child(row_label(fader.text(value), 12.0, color, NUMBER_SLIDER_HEIGHT - 2.0));
+            .child(widgets::bounds_probe(probe.clone()));
+        value_box = match editing {
+            Some(text_box) => {
+                let entity = cx.entity();
+                let focus = self.focus.clone();
+                value_box
+                    .child(div().absolute().left_0().right_0().top(px(1.0)).child(text_box.render(window, &look)))
+                    .child(
+                        canvas(|_, _, _| {}, move |bounds, _, window, cx| window.handle_input(&focus, ElementInputHandler::new(bounds, entity), cx))
+                            .absolute()
+                            .size_full(),
+                    )
+            }
+            None => value_box.pl(px(4.0)).child(row_label(fader.text(value), 12.0, color, NUMBER_SLIDER_HEIGHT - 2.0)),
+        };
+        if enabled {
+            value_box = value_box.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_combo = None;
+                    if this.value_edit.as_ref().is_some_and(|(edited, _)| *edited != fader) {
+                        this.commit_value_edit(cx);
+                    }
+                    let look = this.look;
+                    let left = probe.get().map_or(0.0, |bounds| f32::from(bounds.origin.x));
+                    let (_, text_box) = this.value_edit.get_or_insert_with(|| {
+                        (fader, TextBox::new(&fader.text(fader.value(&preferences::get()))))
+                    });
+                    text_box.click(f32::from(event.position.x) - left, window, &look);
+                    cx.notify();
+                }),
+            );
+        }
         let mut row = div()
             .mt(px(margin_top))
             .h(px(NUMBER_SLIDER_HEIGHT))
@@ -1118,7 +1199,7 @@ impl PreferencesDialog {
         ]
     }
 
-    fn playback_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn playback_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let use_default_device = preferences::get().use_system_default_audio_device;
         let test_audio = self.action_button("test-audio", "prefs.playback.test", cx, |this, _, cx| {
             (this.audio.play_test_sound)(cx);
@@ -1139,13 +1220,13 @@ impl PreferencesDialog {
             self.combo_row(Combo::LockStartTime, true, cx),
             self.heading("prefs.playback.autoscroll", 10.0),
             self.combo_row(Combo::AutoScroll, true, cx),
-            self.number_slider_row("prefs.playback.cursorposition", Fader::PlayPosMarkerMargin, 10.0, true, cx),
-            self.number_slider_row("prefs.playback.notehighlight.fadein", Fader::HighlightFadeIn, 10.0, true, cx),
-            self.number_slider_row("prefs.playback.notehighlight.fadeout", Fader::HighlightFadeOut, 10.0, true, cx),
-            self.number_slider_row("prefs.playback.notebounce.height", Fader::NoteBounceHeight, 10.0, true, cx),
-            self.number_slider_row("prefs.playback.notebounce.duration", Fader::NoteBounceDuration, 10.0, true, cx),
-            self.number_slider_row("prefs.playback.verticalfollow.margin", Fader::VerticalFollowMargin, 10.0, true, cx),
-            self.number_slider_row("prefs.playback.verticalfollow.damping", Fader::VerticalFollowDamping, 10.0, true, cx),
+            self.number_slider_row("prefs.playback.cursorposition", Fader::PlayPosMarkerMargin, 10.0, true, window, cx),
+            self.number_slider_row("prefs.playback.notehighlight.fadein", Fader::HighlightFadeIn, 10.0, true, window, cx),
+            self.number_slider_row("prefs.playback.notehighlight.fadeout", Fader::HighlightFadeOut, 10.0, true, window, cx),
+            self.number_slider_row("prefs.playback.notebounce.height", Fader::NoteBounceHeight, 10.0, true, window, cx),
+            self.number_slider_row("prefs.playback.notebounce.duration", Fader::NoteBounceDuration, 10.0, true, window, cx),
+            self.number_slider_row("prefs.playback.verticalfollow.margin", Fader::VerticalFollowMargin, 10.0, true, window, cx),
+            self.number_slider_row("prefs.playback.verticalfollow.damping", Fader::VerticalFollowDamping, 10.0, true, window, cx),
             self.heading("prefs.playback.metronome", 10.0),
             self.fader_row("prefs.playback.metronome.volume", Fader::MetronomeVolume, 30.0, 10.0, cx),
             self.fader_row("prefs.playback.metronome.highfrequency", Fader::MetronomeHighFrequency, 40.0, 10.0, cx),
@@ -1231,14 +1312,14 @@ impl PreferencesDialog {
         ]
     }
 
-    fn rendering_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn rendering_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let prefs = preferences::get();
         let high_threads = prefs.num_render_threads > safe_max_thread_count();
         let show_onnx_gpu = matches!(prefs.onnx_runner.as_str(), "DirectML" | "CUDA" | "WebGPU");
         drop(prefs);
         let mut rows = vec![
             self.toggle_row("prefs.rendering.prerender", Toggle::PreRender, 0.0, cx),
-            self.number_slider_row("prefs.rendering.threads.numthreads", Fader::NumRenderThreads, 0.0, true, cx),
+            self.number_slider_row("prefs.rendering.threads.numthreads", Fader::NumRenderThreads, 0.0, true, window, cx),
         ];
         if high_threads {
             let warning = self.look.get("prefs.rendering.threads.cpuwarn");
@@ -1331,7 +1412,7 @@ impl PreferencesDialog {
         buttons
     }
 
-    fn appearance_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn appearance_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.look.theme;
         let prefs = preferences::get();
         let scale = prefs.ui_scale;
@@ -1441,8 +1522,8 @@ impl PreferencesDialog {
         ];
         let mut rows = vec![
             self.group_header("prefs.appearance.group.general"),
-            self.number_slider_row("prefs.appearance.buttonradius", Fader::ButtonCornerRadius, 10.0, true, cx),
-            self.number_slider_row("prefs.appearance.uiradius", Fader::UiCornerRadius, 5.0, true, cx),
+            self.number_slider_row("prefs.appearance.buttonradius", Fader::ButtonCornerRadius, 10.0, true, window, cx),
+            self.number_slider_row("prefs.appearance.uiradius", Fader::UiCornerRadius, 5.0, true, window, cx),
             self.toggle_row("prefs.appearance.showportrait", Toggle::ShowPortrait, 5.0, cx),
             self.toggle_row("prefs.appearance.showicon", Toggle::ShowIcon, 5.0, cx),
             self.toggle_row("prefs.appearance.lipsync", Toggle::LipSyncEnabled, 5.0, cx),
@@ -1471,7 +1552,7 @@ impl PreferencesDialog {
             div().mt(px(6.0)).flex().child(manage_singer_themes).into_any_element(),
             self.heading("prefs.appearance.bgimage", 10.0),
             image_row,
-            self.number_slider_row("prefs.appearance.bgimage.opacity", Fader::BackgroundImageOpacity, 5.0, true, cx),
+            self.number_slider_row("prefs.appearance.bgimage.opacity", Fader::BackgroundImageOpacity, 5.0, true, window, cx),
             self.group_header("prefs.appearance.group.font"),
             self.heading("prefs.appearance.customfont", 10.0),
             font_row,
@@ -1496,23 +1577,23 @@ impl PreferencesDialog {
         }
         rows.extend([
             self.group_header("prefs.appearance.group.notes"),
-            self.number_slider_row("prefs.appearance.noteradius", Fader::NoteCornerRadius, 10.0, true, cx),
-            self.number_slider_row("prefs.appearance.noteopacity", Fader::NoteOpacity, 5.0, true, cx),
-            self.number_slider_row("prefs.appearance.notehighlight", Fader::NoteHighlightThickness, 5.0, true, cx),
+            self.number_slider_row("prefs.appearance.noteradius", Fader::NoteCornerRadius, 10.0, true, window, cx),
+            self.number_slider_row("prefs.appearance.noteopacity", Fader::NoteOpacity, 5.0, true, window, cx),
+            self.number_slider_row("prefs.appearance.notehighlight", Fader::NoteHighlightThickness, 5.0, true, window, cx),
             self.toggle_row("prefs.appearance.showghostnotes", Toggle::ShowGhostNotes, 5.0, cx),
             self.toggle_row("prefs.appearance.renderbackground", Toggle::RenderStatusInTrackBar, 5.0, cx),
             self.toggle_row("prefs.appearance.notehoverglow", Toggle::NoteHoverGlow, 5.0, cx),
             self.group_header("prefs.appearance.group.trackcolors"),
             self.toggle_row("prefs.appearance.trackcolor", Toggle::UseTrackColor, 5.0, cx),
             self.toggle_row("prefs.appearance.trackcolor.pianoroll", Toggle::UseTrackColorInPianoRoll, 5.0, cx),
-            self.number_slider_row("prefs.appearance.trackcolor.opacity", Fader::TrackColorOpacity, 5.0, true, cx),
+            self.number_slider_row("prefs.appearance.trackcolor.opacity", Fader::TrackColorOpacity, 5.0, true, window, cx),
             self.group_header("prefs.appearance.group.pianoroll"),
             self.heading("prefs.appearance.degree", 10.0),
             self.combo_row(Combo::DegreeStyle, true, cx),
             self.toggle_row("prefs.appearance.detachpianoroll", Toggle::DetachPianoRoll, 5.0, cx),
             self.toggle_row("prefs.waveformphraseboundaries", Toggle::ShowWaveformPhraseBoundaries, 5.0, cx),
             self.toggle_row("prefs.appearance.pitcheditmode", Toggle::PitchEditMode, 5.0, cx),
-            self.number_slider_row("prefs.appearance.pitcheditdim", Fader::PitchEditDim, 5.0, true, cx),
+            self.number_slider_row("prefs.appearance.pitcheditdim", Fader::PitchEditDim, 5.0, true, window, cx),
         ]);
         rows
     }
@@ -1577,7 +1658,7 @@ impl PreferencesDialog {
         .detach();
     }
 
-    fn diffsinger_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn diffsinger_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let prefs = preferences::get();
         let tensor_cache = prefs.diff_singer_tensor_cache;
         let auto_sp = prefs.diff_singer_auto_sp;
@@ -1589,7 +1670,7 @@ impl PreferencesDialog {
             self.combo_row(Combo::DiffSingerStepsVariance, true, cx),
             self.heading("prefs.rendering.diffsingerstepspitch", 10.0),
             self.combo_row(Combo::DiffSingerStepsPitch, true, cx),
-            self.number_slider_row("prefs.rendering.diffsingerdepth", Fader::DiffSingerDepth, 10.0, true, cx),
+            self.number_slider_row("prefs.rendering.diffsingerdepth", Fader::DiffSingerDepth, 10.0, true, window, cx),
             self.toggle_row("prefs.cache.diffsingertensorcache", Toggle::DiffSingerTensorCache, 5.0, cx),
             self.toggle_row_enabled(
                 "prefs.rendering.diffsingervariancelocalpitchpatch",
@@ -1602,7 +1683,7 @@ impl PreferencesDialog {
             self.toggle_row("prefs.appearance.diffsingerlangcodehide", Toggle::DiffSingerLangCodeHide, 5.0, cx),
             self.toggle_row("prefs.rendering.diffsingerpitchlocalretaking", Toggle::DiffSingerLocalRetaking, 5.0, cx),
             self.toggle_row("prefs.rendering.diffsingerautosp", Toggle::DiffSingerAutoSp, 5.0, cx),
-            self.number_slider_row("prefs.rendering.diffsingerautospms", Fader::DiffSingerAutoSpMs, 5.0, auto_sp, cx),
+            self.number_slider_row("prefs.rendering.diffsingerautospms", Fader::DiffSingerAutoSpMs, 5.0, auto_sp, window, cx),
             self.toggle_row("prefs.diffsinger.renderphraseboundaries", Toggle::DiffSingerShowRenderPhraseBoundaries, 5.0, cx),
         ]
     }
@@ -1668,13 +1749,13 @@ impl PreferencesDialog {
     fn page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match self.page {
             0 => self.general_page(cx),
-            1 => self.playback_page(cx),
+            1 => self.playback_page(window, cx),
             2 => self.paths_page(window, cx),
             3 => self.editing_page(cx),
-            4 => self.rendering_page(cx),
-            5 => self.appearance_page(cx),
+            4 => self.rendering_page(window, cx),
+            5 => self.appearance_page(window, cx),
             6 => self.utau_page(window, cx),
-            7 => self.diffsinger_page(cx),
+            7 => self.diffsinger_page(window, cx),
             _ => self.advanced_page(window, cx),
         }
     }
@@ -1771,9 +1852,11 @@ impl Render for PreferencesDialog {
             .child(drawer)
             .child(pages)
             .child(indicator)
+            .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.commit_value_edit(cx);
                     if this.open_combo.take().is_some() {
                         cx.notify();
                     }
@@ -1797,6 +1880,57 @@ impl Render for PreferencesDialog {
     }
 }
 
+impl EntityInputHandler for PreferencesDialog {
+    fn text_for_range(&mut self, range: Range<usize>, adjusted: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        Some(self.value_edit.as_ref()?.1.text_for_range_utf16(range, adjusted))
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        Some(self.value_edit.as_ref()?.1.selection_utf16())
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.value_edit.as_ref()?.1.marked_range_utf16()
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, text_box)) = self.value_edit.as_mut() {
+            text_box.unmark_text();
+        }
+        cx.notify();
+    }
+
+    fn replace_text_in_range(&mut self, range: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, text_box)) = self.value_edit.as_mut() {
+            text_box.replace_text_in_range(range, text);
+        }
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((_, text_box)) = self.value_edit.as_mut() {
+            text_box.replace_and_mark_text_in_range(range, text, selected);
+        }
+        cx.notify();
+    }
+
+    fn bounds_for_range(&mut self, range: Range<usize>, element: Bounds<Pixels>, window: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
+        let look = self.look;
+        Some(self.value_edit.as_ref()?.1.bounds_for_range_utf16(range, element, window, &look))
+    }
+
+    fn character_index_for_point(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        None
+    }
+}
+
 /// Measured on the original: one line keeps the 20 px control height, and each further 11 px
 /// line adds its line height, rounded down (two lines are 34 px).
 fn path_box_height(lines: usize) -> f32 {
@@ -1806,6 +1940,15 @@ fn path_box_height(lines: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_typed_number_slider_value_is_clamped_and_other_text_is_dropped() {
+        assert_eq!(parse_number_slider_input(Fader::NoteBounceHeight, " 12.5 "), Some(12.5));
+        assert_eq!(parse_number_slider_input(Fader::NoteBounceHeight, "99"), Some(40.0));
+        assert_eq!(parse_number_slider_input(Fader::NoteBounceHeight, "-3"), Some(1.0));
+        assert_eq!(parse_number_slider_input(Fader::NoteOpacity, "50%"), None);
+        assert_eq!(parse_number_slider_input(Fader::NoteOpacity, "NaN"), None);
+    }
 
     #[test]
     fn a_wrapped_path_box_grows_by_a_line_height_per_line() {
