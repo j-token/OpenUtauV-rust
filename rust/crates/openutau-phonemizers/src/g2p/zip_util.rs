@@ -19,7 +19,10 @@ pub fn extract_bytes(data: &[u8], key: &str) -> anyhow::Result<Option<Vec<u8>>> 
     Ok(Some(bytes))
 }
 
-/// An entry decoded as UTF-8, `None` when missing.
+/// An entry decoded as UTF-8 without a byte order mark, as `StreamReader` reads it; `None` when missing.
 pub fn extract_text(data: &[u8], key: &str) -> anyhow::Result<Option<String>> {
-    Ok(extract_bytes(data, key)?.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+    Ok(extract_bytes(data, key)?.map(|bytes| {
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        String::from_utf8_lossy(bytes).into_owned()
+    }))
 }

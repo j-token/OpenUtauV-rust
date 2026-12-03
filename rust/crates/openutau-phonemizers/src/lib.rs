@@ -3,6 +3,7 @@
 pub mod base;
 pub mod builtin;
 mod data;
+pub mod diffsinger_rules;
 pub mod g2p;
 pub mod pinyin;
 pub mod util;

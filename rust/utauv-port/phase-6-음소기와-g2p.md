@@ -79,3 +79,29 @@ Refined음소기.처리(노트들, 가수):
 ## 종료 조건
 
 음소기 5종이 음소기 목록에 나타나고, 위 기대값 테스트를 모두 통과한다.
+
+## 진행
+
+### 끝난 것 (openutau-phonemizers)
+
+- B-03 자산: `g2p-th.zip`, `g2p-ru-hhskt.zip`, `g2p-brapa.zip`, 새 `g2p-fr-millefeuille.zip`이 모두 `OpenUtau.Core/G2p/Data/`에 있다. 다른 팩과 같이 `include_bytes!`로 바이너리에 넣는다. 배포·라이선스 결정은 남아 있다(hhskt는 MIT로 표기됨).
+- G2P 팩: `g2p::thai_g2p`, `g2p::russian_hhskt_g2p`, `g2p::brapa_g2p`(`ThaiG2p.cs`, `RussianHhsktG2p.cs`, `BrapaG2p.cs`). C#처럼 태국어 사전은 탭 구분이라 읽히지 않고 `phones.txt`도 칸이 여러 개라 기호 형식이 없다. 모든 단어를 모델이 예측한다.
+- zip 텍스트의 UTF-8 BOM을 C# `StreamReader`처럼 뗀다(hhskt 사전 첫 줄 `ххскт`).
+- `diffsinger_rules` 모듈: 모델이 필요 없는 규칙을 C#과 같게 옮기고 단위 테스트를 붙였다.
+  - `thai`, `russian_hhskt`: 클래스 이름, 사전 이름, 언어 코드, 모음·자음 목록.
+  - `spanish_plus::process`: `DiffSingerSpanishPlusPhonemizer.Process`(`'` 성문 폐쇄음, b·d·g 약화).
+  - `french_millefeuille::post_process_word_symbols`: 리에종(`PostProcessWordSymbols`).
+  - `refined`: `dsRefPhoneme`, `phPerNote`, 사전 `replacements`의 single/merge/split/many-to-many, 언어 접두사, `ApplyPhonemeReplacements`, `EditTimedPhonemes`의 길이 계산.
+  - `brapa`: `EditPhonemesForWord`(s9·r9·cl 연음), `ApplyDurationBasedReplacements`(짧은 a·i·u 약화).
+
+### 남은 것
+
+- **등록(openutau-diffsinger, P5 담당 파일):** 이번 작업 범위 밖이라 연결하지 못했다. 필요한 수정:
+  - `phonemizer/base.rs` `LANGUAGES`에 Thai(`"DiffSinger Thai Phonemizer"`, `"DIFFS TH"`, 언어 `TH`)와 RussianHhskt(`"DiffSinger Russian m & hhskt Phonemizer"`, `"DIFFS RU HHSKT"`, 언어 `RU`)를 `with_g2p(..., g2p::thai_g2p | g2p::russian_hhskt_g2p, VOWELS, CONSONANTS)`로 추가.
+  - Spanish+(`DiffSingerSpanishPlusPhonemizer`, `"DiffSinger Spanish+ Phonemizer"`, `"DIFFS ES+"`, `ES`): `spanish_g2p` 항목에 `Behaviour::SpanishPlus`를 두고 `process`에서 `spanish_plus::process(notes, prev_neighbour, &self.driver.results, |p| self.has_phoneme(p))`.
+  - Millefeuille: `process_part`에서 토큰 필터 직후 `symbols = french_millefeuille::post_process_word_symbols(phrase, word_index, symbols)`.
+  - Brapa(`DiffSingerRefTestPhonemizer`, `"DiffSinger BRAPA Phonemizer"`, `"DIFFS BRAPA"`, `PT`, 작성자 `HAI-D`): `DiffSingerRefinedPhonemizer.cs`의 모델 파이프라인(루트 경로 선택, 사전 로드, `framesBetweenTickPos`, 두 단계 결과 편집)을 `refined.rs`로 옮기고 위 규칙을 연결. `lang_code`에도 `pt`를 추가.
+- **Plugin.Builtin:** UtauV가 직접 만든 `KoreanCPlusVPhonemizer.cs`(1167줄, 새 음소기)와 `SyllableBasedPhonemizer.cs`의 보이스 컬러별 `ValidateAlias`/`HasOto` 폴백(#2014, `fix c+v`)은 옮기지 않았다. SBP 차이에는 원본이 더 새로운 부분(YAML 감시, 재색인)이 섞여 있어 줄 단위로 가려야 한다.
+- **원본이 더 새로운 차이(B-01 결정 필요):** ArpasingPlus, EnXSampa, SpanishVCCV, njokis 템플릿, Vietnamese, `DiffSingerG2pPhonemizer`의 접두사 선택, Japanese `ん`→`N`은 UtauV가 고친 것이 아니라 UtauV에 없는 원본 수정이다. Rust는 원본 쪽을 유지했다.
+- French CVVC/VCCV, Italian 차이는 공백뿐이고, EnunuOnnx HTS는 Rust에 Enunu가 없어 해당 없음.
+- C#에서 뽑은 기대값 20개 이상 비교는 C# 실행 환경이 없어 하지 못했다. 테스트 기대값은 C# 코드와 팩 사전에서 직접 읽은 값이다.

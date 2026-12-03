@@ -373,6 +373,77 @@ g2p_pack!(
     }
 );
 
+const THAI_GRAPHEMES: &[&str] = &[
+    "", "", "", "", "ก", "ข", "ฃ", "ค", "ฅ", "ฆ", "ง", "จ", "ฉ", "ช", "ซ", "ฌ", "ญ", "ฎ", "ฏ", "ฐ", "ฑ", "ฒ", "ณ",
+    "ด", "ต", "ถ", "ท", "ธ", "น", "บ", "ป", "ผ", "ฝ", "พ", "ฟ", "ภ", "ม", "ย", "ร", "ฤ", "ล", "ฦ", "ว", "ศ", "ษ", "ส",
+    "ห", "ฬ", "อ", "ฮ", "ฯ", "ะ", "ั", "า", "ำ", "ิ", "ี", "ึ", "ื", "ุ", "ู", "ฺ", "฿", "เ", "แ", "โ", "ใ", "ไ", "ๅ",
+    "ๆ", "็", "่", "้", "๊", "๋", "์", "ํ", "๎",
+];
+const THAI_PHONEMES: &[&str] = &[
+    "", "", "", "", "a", "i", "u", "e", "o", "A", "O", "E", "Ua", "U", "ia", "ua", "I", "au", "b", "ch", "d", "f", "h",
+    "j", "k", "kk", "l", "m", "n", "ng", "p", "pp", "r", "s", "t", "tt", "w", "W", "y", "Y", "B", "D", "K",
+];
+g2p_pack!(
+    /// `ThaiG2p`.
+    thai_g2p, THAI, "g2p-th.zip",
+    G2pPackConfig {
+        graphemes: THAI_GRAPHEMES,
+        phonemes: THAI_PHONEMES,
+        dict_files: DICT_TXT,
+        has_model: true,
+        prep_grapheme: identity,
+        prep_phoneme: identity,
+        prep_predict: identity,
+    }
+);
+
+const RUSSIAN_HHSKT_GRAPHEMES: &[&str] = &[
+    "", "", "", "", "-", "а", "б", "в", "г", "д", "е", "ё", "ж", "з", "и", "й", "к", "л", "м", "н", "о", "п", "р",
+    "с", "т", "у", "ф", "х", "ц", "ч", "ш", "щ", "ъ", "ы", "ь", "э", "ю", "я",
+];
+const RUSSIAN_HHSKT_PHONEMES: &[&str] = &[
+    "", "", "", "", "i", "y", "e", "a", "o", "u", "ax", "x", "ex", "p", "py", "b", "by", "ch", "ts", "t", "ty", "d",
+    "dy", "k", "ky", "g", "gy", "f", "fy", "v", "vy", "s", "sy", "sh", "shy", "z", "zy", "zh", "h", "hy", "m", "my",
+    "n", "ny", "l", "ly", "r", "ry", "j",
+];
+g2p_pack!(
+    /// `RussianHhsktG2p`: model from Megageorgio/hhskt_ru_phonemizer (MIT).
+    russian_hhskt_g2p, RUSSIAN_HHSKT, "g2p-ru-hhskt.zip",
+    G2pPackConfig {
+        graphemes: RUSSIAN_HHSKT_GRAPHEMES,
+        phonemes: RUSSIAN_HHSKT_PHONEMES,
+        dict_files: DICT_TXT,
+        has_model: true,
+        prep_grapheme: identity,
+        prep_phoneme: identity,
+        prep_predict: identity,
+    }
+);
+
+const BRAPA_GRAPHEMES: &[&str] = &[
+    "", "", "", "", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s",
+    "t", "u", "v", "w", "x", "y", "z", "á", "â", "ã", "à", "ç", "é", "è", "ê", "í", "ì", "ó", "ò", "ô", "õ", "ñ", "ú",
+    "ü", "ũ", "'", "#", "-",
+];
+const BRAPA_PHONEMES: &[&str] = &[
+    "", "", "", "", "a", "ae", "ah", "an", "ax", "b", "ch", "d", "dj", "e", "eh", "en", "f", "g", "h", "h9", "hr", "i",
+    "i0", "in", "j", "k", "l", "lh", "m", "n", "ng", "nh", "o", "oh", "on", "p", "r", "r9", "rh", "rr", "rw", "s", "s9",
+    "sh", "t", "u", "u0", "un", "v", "w", "wn", "x", "y", "yn", "z", "z9", "cl", "vf",
+];
+g2p_pack!(
+    /// `BrapaG2p`: Brazilian Portuguese.
+    brapa_g2p, BRAPA, "g2p-brapa.zip",
+    G2pPackConfig {
+        graphemes: BRAPA_GRAPHEMES,
+        phonemes: BRAPA_PHONEMES,
+        dict_files: DICT_TXT,
+        has_model: true,
+        prep_grapheme: identity,
+        prep_phoneme: identity,
+        prep_predict: identity,
+    }
+);
+
 const UKRAINIAN_GRAPHEMES: &[&str] = &[
     "", "", "", "", "'", "а", "б", "в", "г", "д", "е", "ж", "з", "и", "й", "к", "л", "м", "н", "о", "п", "р", "с",
     "т", "у", "ф", "х", "ц", "ч", "ш", "щ", "ь", "ю", "я", "є", "і", "ї", "ґ",
@@ -477,6 +548,65 @@ mod tests {
         ] {
             assert!(g2p.is_valid_symbol(symbol), "{name} lacks {symbol}");
         }
+    }
+
+    fn assert_predicted_from(g2p: &G2pRef, word: &str, phonemes: &[&str]) {
+        let predicted = g2p.query(word).unwrap_or_else(|| panic!("{word} has no prediction"));
+        assert!(!predicted.is_empty());
+        for phoneme in &predicted {
+            assert!(phonemes[4..].contains(&phoneme.as_str()), "{word} predicted {phoneme}");
+        }
+    }
+
+    #[test]
+    fn russian_hhskt_g2p_queries_dictionary_and_model() {
+        let g2p = russian_hhskt_g2p();
+
+        assert_eq!(query(&g2p, ""), None);
+        assert_eq!(query(&g2p, ","), None);
+        assert_eq!(query(&g2p, "ххскт").as_deref(), Some("h h s k t"));
+        assert_eq!(query(&g2p, "мсан").as_deref(), Some("m s a n"));
+        assert_eq!(query(&g2p, "а-ля").as_deref(), Some("a ly a"));
+        assert_eq!(query(&g2p, "аалтонен").as_deref(), Some("a a l t ax ny e n"));
+        assert!(g2p.is_vowel("ax"));
+        assert!(g2p.is_valid_symbol("shy") && !g2p.is_vowel("shy"));
+        assert_predicted_from(&g2p, "ксюшазавр", RUSSIAN_HHSKT_PHONEMES);
+    }
+
+    #[test]
+    fn brapa_g2p_queries_dictionary_and_model() {
+        let g2p = brapa_g2p();
+
+        assert_eq!(query(&g2p, ""), None);
+        assert_eq!(query(&g2p, "abacaxi").as_deref(), Some("a b a k a sh i"));
+        assert_eq!(query(&g2p, "abacaxis").as_deref(), Some("a b a k a sh i s9"));
+        assert_eq!(query(&g2p, "aardvark").as_deref(), Some("a r9 dj v a r9 k"));
+        assert_eq!(query(&g2p, "ã").as_deref(), Some("an"));
+        assert!(g2p.is_vowel("an"));
+        assert!(g2p.is_glide("l"));
+        assert_predicted_from(&g2p, "brapalândia", BRAPA_PHONEMES);
+    }
+
+    #[test]
+    fn thai_pack_reads_no_tab_separated_entries_or_padded_phones_and_predicts_every_word() {
+        let g2p = thai_g2p();
+
+        assert!(!g2p.is_valid_symbol("a"));
+        assert!(!g2p.is_valid_symbol("kk"));
+        assert_eq!(query(&g2p, ""), None);
+        assert_predicted_from(&g2p, "กก", THAI_PHONEMES);
+        assert_predicted_from(&g2p, "สวัสดี", THAI_PHONEMES);
+    }
+
+    #[test]
+    fn thai_phonemizer_symbols_are_the_model_phonemes() {
+        use crate::diffsinger_rules::thai;
+        let mut declared: Vec<&str> = thai::VOWELS.iter().chain(thai::CONSONANTS).copied().collect();
+        let mut model = THAI_PHONEMES[4..].to_vec();
+        declared.sort_unstable();
+        model.sort_unstable();
+
+        assert_eq!(declared, model);
     }
 
     #[test]
