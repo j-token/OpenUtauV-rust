@@ -40,6 +40,15 @@ use crate::views::paint::{DrawList, Layer, Rect};
 /// The interval of the main window's `DispatcherTimer` that calls `UpdatePlayPos`.
 pub const UPDATE_INTERVAL: Duration = Duration::from_millis(15);
 
+/// UtauV `MainWindow` frame loop: `PlaybackTick` runs at `PlaybackUpdateRate`, 30–360 Hz.
+pub fn update_interval() -> Duration {
+    playback_interval(preferences::get().playback_update_rate)
+}
+
+fn playback_interval(rate: i32) -> Duration {
+    Duration::from_secs_f64(1.0 / rate.clamp(30, 360) as f64)
+}
+
 /// The original's pre-render pass reads the live project 200 ms after it was requested, by when
 /// the phonemizer has usually answered the edit. Here the pass gets a snapshot, so the snapshot
 /// is taken after the same delay.
@@ -1461,6 +1470,13 @@ mod tests {
     use super::*;
     use openutau_core::format::ustx;
     use openutau_core::ustx::{UPart, UVoicePart};
+
+    #[test]
+    fn the_play_position_updates_at_the_preferred_rate_within_limits() {
+        assert_eq!(playback_interval(66).as_millis(), 15);
+        assert_eq!(playback_interval(10), playback_interval(30));
+        assert_eq!(playback_interval(1000), playback_interval(360));
+    }
 
     /// Plays nothing; the test moves the played position.
     #[derive(Default)]

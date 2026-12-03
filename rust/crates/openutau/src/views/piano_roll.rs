@@ -38,7 +38,7 @@ use crate::views::note_edit::{self, NoteEdit};
 use crate::views::note_selection::NoteSelection;
 use crate::views::notes_menu::{self, ContextItem, MenuAction};
 use crate::views::search_bar::{self, SearchBar, SearchKey};
-use crate::views::{curve_edit, exp_edit, note_hover, phoneme_edit, phonemes, pitch, pitch_draw, playback_note, portrait, split, vibrato, waveform};
+use crate::views::{curve_edit, exp_edit, note_hover, phoneme_edit, phonemes, pitch, pitch_draw, playback_note, portrait, rainbow, split, vertical_follow, vibrato, waveform};
 use crate::views::{expressions, note_properties, render_edits};
 use crate::views::paint::{self, DrawList, DrawOp, Layer, Rect, TickGrid};
 use crate::views::piano_roll_toolbar::{self, ToolbarButton, ToolbarItem, ToolbarState};
@@ -452,6 +452,10 @@ pub struct PianoRoll {
     highlight_last_frame: Instant,
     highlight_timer: Option<gpui::Task<()>>,
     highlight_timer_running: bool,
+    /// `RofloficEffects.Timer`: repaints while the rainbow turns.
+    rainbow_timer: Option<gpui::Task<()>>,
+    vertical_follow: vertical_follow::VerticalFollow,
+    vertical_follow_last_frame: Instant,
     hover_glow: note_hover::HoverGlow,
     /// `NotesViewModel.SelectableNote`: the note the pointer would pick, which glows.
     selectable_note: Option<NoteId>,
@@ -610,13 +614,11 @@ impl PianoRoll {
         cx.observe(main, |this, main, cx| {
             let tick = this.play_pos_tick;
             this.follow_play_pos(&main, cx);
-            let show_effects = {
-                let prefs = preferences::get();
-                prefs.show_playback_note_highlight || prefs.show_playback_note_bounce
-            };
+            let show_effects = playback_note::Settings::from_prefs(&preferences::get()).any();
             if this.play_pos_tick != tick && show_effects {
                 this.update_playback_highlight(true, cx);
             }
+            this.update_rainbow_timer(cx);
             cx.notify();
         })
         .detach();
@@ -666,6 +668,9 @@ impl PianoRoll {
             highlight_last_frame: Instant::now(),
             highlight_timer: None,
             highlight_timer_running: false,
+            rainbow_timer: None,
+            vertical_follow: vertical_follow::VerticalFollow::default(),
+            vertical_follow_last_frame: Instant::now(),
             hover_glow: note_hover::HoverGlow::default(),
             selectable_note: None,
             hover_last_frame: Instant::now(),
@@ -1042,20 +1047,68 @@ impl PianoRoll {
         if !change.waiting_rendering {
             self.play_pos_tick = change.tick;
         }
-        let (auto_scroll, marker_margin, lock_start_time) = {
+        let (auto_scroll, marker_margin, lock_start_time, follow) = {
             let prefs = preferences::get();
-            (prefs.playback_auto_scroll, prefs.play_pos_marker_margin, prefs.lock_start_time)
+            let follow = prefs.show_playback_vertical_follow.then(|| vertical_follow::Params::from_prefs(&prefs));
+            (prefs.playback_auto_scroll, prefs.play_pos_marker_margin, prefs.lock_start_time, follow)
         };
-        if auto_scroll == 0 || (change.pause && lock_start_time != 1) {
-            return;
-        }
         let project = main.doc().project();
         let Some(part) = self.vm.part(project) else {
             return;
         };
-        let play_pos_x = self.play_pos_x(part);
-        let delta = self.vm.auto_scroll_delta(play_pos_x, auto_scroll, marker_margin);
-        self.vm.set_tick_offset(project, self.vm.tick_offset + delta);
+        if auto_scroll != 0 && (!change.pause || lock_start_time == 1) {
+            let play_pos_x = self.play_pos_x(part);
+            let delta = self.vm.auto_scroll_delta(play_pos_x, auto_scroll, marker_margin);
+            self.vm.set_tick_offset(project, self.vm.tick_offset + delta);
+        }
+        if let Some(params) = follow.filter(|_| !change.pause && !change.waiting_rendering) {
+            self.follow_vertically(part, project.resolution(), &params);
+        }
+    }
+
+    /// `MaybeAutoScrollVertical`.
+    fn follow_vertically(&mut self, part: &UVoicePart, resolution: i32, params: &vertical_follow::Params) {
+        let Some(index) = vertical_follow::find_note(&part.notes, self.play_pos_tick - part.position, resolution) else {
+            return;
+        };
+        let now = Instant::now();
+        let dt = now.duration_since(self.vertical_follow_last_frame).as_secs_f64();
+        self.vertical_follow_last_frame = now;
+        let view = vertical_follow::View {
+            track_offset: self.vm.track_offset,
+            viewport_tracks: self.vm.viewport_tracks(),
+            max_offset: self.vm.v_scroll_max(),
+            track_height: self.vm.track_height,
+        };
+        if let Some(offset) = self.vertical_follow.step(part.notes[index].adjusted_tone() as f64, view, params, dt) {
+            self.vm.set_track_offset(offset);
+        }
+    }
+
+    /// `SetRainbowEnabled`: a 33 ms repaint timer runs while the rainbow is on.
+    fn update_rainbow_timer(&mut self, cx: &mut Context<Self>) {
+        if !rainbow::enabled() {
+            self.rainbow_timer = None;
+            return;
+        }
+        if self.rainbow_timer.is_some() {
+            return;
+        }
+        self.rainbow_timer = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(rainbow::FRAME_MS)).await;
+            let on = this
+                .update(cx, |_, cx| {
+                    let on = rainbow::enabled();
+                    if on {
+                        cx.notify();
+                    }
+                    on
+                })
+                .unwrap_or(false);
+            if !on {
+                break;
+            }
+        }));
     }
 
     /// `UpdatePlaybackHighlight`: steps the animation and keeps a 30 fps timer while it runs.
@@ -1064,23 +1117,22 @@ impl PianoRoll {
         let Some(main) = self.main.upgrade() else {
             return false;
         };
-        let (show_highlight, show_bounce) = {
-            let prefs = preferences::get();
-            (prefs.show_playback_note_highlight, prefs.show_playback_note_bounce)
-        };
+        let settings = playback_note::Settings::from_prefs(&preferences::get());
         let now = Instant::now();
         let dt = now.duration_since(self.highlight_last_frame).as_secs_f32();
         self.highlight_last_frame = now;
         let main = main.read(cx);
-        let target = if (!show_highlight && !show_bounce) || !main.playback().is_playing() {
+        let playing = main.playback().is_playing();
+        let project = main.doc().project();
+        let target = if !settings.any() || !playing {
             None
         } else if seek || self.playback_note.active().is_none() {
-            let project = main.doc().project();
             self.vm.part(project).and_then(|part| playback_note::find_note_at_tick(project, part, self.play_pos_tick - part.position))
         } else {
             self.playback_note.active()
         };
-        let (changed, running) = self.playback_note.step(target, dt, show_highlight, show_bounce);
+        let tempo_scale = playback_note::orbit_tempo_scale(project.time_axis.get_bpm_at_tick(self.play_pos_tick));
+        let (changed, running) = self.playback_note.step(target, dt, &settings, playing, tempo_scale);
         if running && !self.highlight_timer_running {
             self.highlight_timer_running = true;
             self.highlight_timer = Some(cx.spawn(async move |this, cx| loop {
@@ -1733,6 +1785,9 @@ impl PianoRoll {
                 *value = !*value;
                 drop(prefs);
                 preferences::save();
+                if toggle == notes_menu::PrefToggle::PlaybackVerticalFollow {
+                    self.vertical_follow.reset();
+                }
             }
             MenuAction::DegreeStyle(style) => {
                 preferences::get_mut().degree_style = style;
@@ -1747,6 +1802,8 @@ impl PianoRoll {
                 preferences::save();
             }
             MenuAction::FullScreen => window.toggle_fullscreen(),
+            // The piano roll here is always its own window, so hiding it closes it.
+            MenuAction::HidePianoRoll => window.remove_window(),
             MenuAction::EditLyrics => {
                 let selection = self.selection.clone();
                 main.update(cx, |main, cx| main.edit_lyrics(part_id, &selection, window, cx));
@@ -4134,15 +4191,17 @@ impl PianoRoll {
             _ => self.selection.clone(),
         };
         let playing = main.playback().is_playing();
-        let playback_effects = |note| {
-            let highlight = self.playback_note.highlight(note, prefs.show_playback_note_highlight);
-            let bounce = self.playback_note.bounce(note, prefs.show_playback_note_bounce, playing, self.vm.track_height);
-            (highlight, bounce)
+        let effects = playback_note::Settings::from_prefs(&prefs);
+        let playback_effects = |note, position| {
+            let highlight = self.playback_note.highlight(note, effects.highlight);
+            let motion = self.playback_note.motion(note, position, &effects, playing, self.vm.track_height);
+            (highlight, motion)
         };
-        let hover_glow = |note| if prefs.note_hover_glow { self.hover_glow.glow(note) } else { 0.0 };
+        let hover_glow = |note| if prefs.note_hover_glow && !prefs.low_performance_mode { self.hover_glow.glow(note) } else { 0.0 };
         let phrases = if prefs.show_final_pitch || prefs.show_expressions { self.final_pitch_phrases(project, main, part) } else { Vec::new() };
         let final_pitch_phrases: &[Arc<RenderPhrase>] = if prefs.show_final_pitch { &phrases } else { &[] };
-        notes_canvas(&mut notes_layer, &self.vm, project, part, &selection, theme, notes, window, family, &playback_effects, &hover_glow, final_pitch_phrases);
+        let style = NoteStyle::new(&prefs, project, part);
+        notes_canvas(&mut notes_layer, &self.vm, project, part, &selection, theme, &style, notes, window, family, &playback_effects, &hover_glow, final_pitch_phrases);
         let doc = main.doc();
         let is_playing = main.playback().is_playing();
         if !is_playing || has_range_selection(doc) {
@@ -4465,6 +4524,7 @@ fn keyboard_background(
     }
     let palette = &theme.palette;
     let height = vm.track_height as f32;
+    let rainbow = rainbow::enabled();
     for (tone, top) in tone_rows(vm, area.h) {
         let is_black = tone >= 0 && music_math::is_black_key(tone);
         let is_center = music_math::is_center_key(tone);
@@ -4475,7 +4535,12 @@ fn keyboard_background(
         } else {
             (palette.white_key, palette.white_key_name)
         };
-        layer.h_gradient(Rect::new(area.x, area.y + top, area.w, height), brush);
+        let row = Rect::new(area.x, area.y + top, area.w, height);
+        if rainbow {
+            layer.rect(row, rainbow::color(tone as f64 * 0.035, 210));
+        } else {
+            layer.h_gradient(row, brush);
+        }
         if vm.track_height >= 12.0 {
             let name = music_math::get_tone_name(tone);
             let x = area.x + area.w - 4.0 - text_width(&name).trunc();
@@ -4518,10 +4583,11 @@ fn notes_canvas(
     part: &UVoicePart,
     selection: &[NoteId],
     theme: &Theme,
+    style: &NoteStyle,
     area: Rect,
     window: &Window,
     family: &str,
-    playback_effects: &dyn Fn(playback_note::NoteRef) -> (f32, f64),
+    playback_effects: &dyn Fn(playback_note::NoteRef, i32) -> (f32, playback_note::Motion),
     hover_glow: &dyn Fn(NoteId) -> f32,
     final_pitch_phrases: &[Arc<RenderPhrase>],
 ) {
@@ -4529,7 +4595,7 @@ fn notes_canvas(
     let right_tick = vm.tick_offset + area.w as f64 / vm.tick_width + 480.0;
 
     for other in project.parts.iter().filter_map(UPart::as_voice) {
-        if other.track_no == part.track_no {
+        if other.track_no == part.track_no || !style.ghost_notes {
             continue;
         }
         let offset = other.position - part.position;
@@ -4554,7 +4620,7 @@ fn notes_canvas(
                 (note.duration as f64 * vm.tick_width - 1.0) as f32,
                 (height - 2.0).floor() as f32,
             );
-            layer.rounded(rect, color, gpui::Corners::all(2.0));
+            layer.rounded(rect, color, gpui::Corners::all(style.corner_radius(rect)));
         }
     }
 
@@ -4579,8 +4645,8 @@ fn notes_canvas(
             if (note.left_bound() + offset) as f64 >= right_tick || (note.right_bound() + offset) as f64 <= left_tick {
                 continue;
             }
-            let effects = playback_effects((other.id, note.id));
-            note_body(layer, vm, other, index, offset, theme, area, window, family, OTHER_PART_OPACITY, false, effects, 0.0);
+            let effects = playback_effects((other.id, note.id), note.position);
+            note_body(layer, vm, other, index, offset, theme, style, area, window, family, OTHER_PART_OPACITY, false, effects, 0.0);
         }
     }
     for index in 0..part.notes.len() {
@@ -4589,8 +4655,8 @@ fn notes_canvas(
             continue;
         }
         let selected = selection.contains(&note.id);
-        let effects = playback_effects((part.id, note.id));
-        note_body(layer, vm, part, index, 0, theme, area, window, family, 1.0, selected, effects, hover_glow(note.id));
+        let effects = playback_effects((part.id, note.id), note.position);
+        note_body(layer, vm, part, index, 0, theme, style, area, window, family, 1.0, selected, effects, hover_glow(note.id));
     }
     let (show_pitch, show_vibrato) = {
         let prefs = preferences::get();
@@ -4784,7 +4850,49 @@ fn execute_note_edit(main: &mut MainWindow, part_id: PartId, edit: NoteEdit) {
 /// How solid the notes of the other parts on the open part's track are.
 const OTHER_PART_OPACITY: f32 = 0.6;
 
-/// `RenderNoteBody` for a note that is not highlighted.
+/// The preferences `RenderNoteBody` reads, once a frame.
+struct NoteStyle {
+    corner_radius: f64,
+    opacity: f64,
+    highlight_thickness: f32,
+    /// `UseTrackColorInPianoRoll`: the open part's track color.
+    track_color: Option<&'static crate::theme::TrackColor>,
+    rainbow: bool,
+    ghost_notes: bool,
+}
+
+impl NoteStyle {
+    fn new(prefs: &preferences::SerializablePreferences, project: &UProject, part: &UVoicePart) -> Self {
+        NoteStyle {
+            corner_radius: prefs.note_corner_radius,
+            opacity: prefs.note_opacity,
+            highlight_thickness: prefs.note_highlight_thickness as f32,
+            track_color: project
+                .tracks
+                .get(part.track_no)
+                .filter(|_| prefs.use_track_color_in_piano_roll)
+                .map(|track| crate::theme::track_color_by_name(&track.track_color)),
+            rainbow: rainbow::enabled(),
+            ghost_notes: prefs.show_ghost_notes && !prefs.low_performance_mode,
+        }
+    }
+
+    /// `GetNoteCornerRadius`: the preference, at most 10 and half the shorter side.
+    fn corner_radius(&self, rect: Rect) -> f32 {
+        let max_radius = (rect.w.min(rect.h) / 2.0).max(0.0) as f64;
+        self.corner_radius.clamp(0.0, 10f64.min(max_radius)) as f32
+    }
+
+    /// `ApplyNoteOpacity`, rounded to a byte of alpha as the brush cache does.
+    fn apply_opacity(&self, color: gpui::Rgba) -> gpui::Rgba {
+        let alpha = (color.a as f64 * 255.0 * self.opacity).round().clamp(0.0, 255.0);
+        gpui::Rgba { a: (alpha / 255.0) as f32, ..color }
+    }
+}
+
+/// `RenderNoteBody`: the body in the selection, error, track or rainbow colour, its highlight
+/// outline, the hover glow and the lyric. A note that orbits is turned about its centre; its
+/// lyric moves with it but stays upright.
 #[allow(clippy::too_many_arguments)]
 fn note_body(
     layer: &mut Layer,
@@ -4793,17 +4901,18 @@ fn note_body(
     note_index: usize,
     offset: i32,
     theme: &Theme,
+    style: &NoteStyle,
     area: Rect,
     window: &Window,
     family: &str,
     opacity: f32,
     selected: bool,
-    (highlight, bounce): (f32, f64),
+    (highlight, motion): (f32, playback_note::Motion),
     hover_glow: f32,
 ) {
     let note = &part.notes[note_index];
     let (x, y) = vm.tick_tone_to_point((offset + note.position) as f64, note.adjusted_tone() as f64);
-    let (left, top) = (x + 1.0, (y + 1.0).round() - bounce);
+    let (left, top) = (x + 1.0 + motion.offset.0, (y + 1.0).round() + motion.offset.1);
     let width = note.duration as f64 * vm.tick_width - 1.0;
     let height = (vm.track_height - 2.0).floor();
     let mut own_phonemes = part.phonemes.iter().filter(|p| p.parent == Some(note_index)).peekable();
@@ -4812,16 +4921,57 @@ fn note_body(
     let is_extension = note.lyric.starts_with('+') || note.lyric.starts_with('-');
     let has_error = note.error || phoneme_error || (!has_phonemes && !is_extension);
     let accent3_semi = crate::theme::with_opacity(theme.palette.accent3, 0.5);
-    let brush = match (selected, has_error) {
+    let mut brush = match (selected, has_error) {
         (true, true) => accent3_semi,
         (true, false) => theme.accent2,
-        (false, true) => playback_note::blend(theme.neutral_accent_semi, accent3_semi, highlight),
-        (false, false) => playback_note::blend(theme.accent1, theme.accent2, highlight),
+        (false, true) => theme.neutral_accent_semi,
+        (false, false) => theme.accent1,
     };
-    let brush = crate::theme::with_opacity(brush, opacity);
+    if let Some(track) = style.track_color {
+        brush = if selected {
+            track.accent_dark
+        } else if has_error {
+            track.accent_light_semi()
+        } else {
+            track.accent
+        };
+    }
+    if !selected {
+        let highlight_brush = if has_error { accent3_semi } else { style.track_color.map_or(theme.accent2, |track| track.accent_dark) };
+        brush = playback_note::blend(brush, highlight_brush, highlight);
+    }
+    let rainbow = style.rainbow.then(|| rainbow::gradient(note.position as f64 * 0.002, 230));
+    let brush = crate::theme::with_opacity(style.apply_opacity(brush), opacity);
     let rect = Rect::new(area.x + left as f32, area.y + top as f32, width as f32, height as f32);
-    layer.rounded(rect, brush, gpui::Corners::all(2.0));
-    note_hover::paint(layer, rect, brush, hover_glow);
+    let radius = style.corner_radius(rect);
+    let outline = (!selected).then(|| crate::theme::with_opacity(theme.accent2, opacity));
+    if let Some(angle) = motion.angle {
+        let corners = rainbow::rotated_rect(rect.x, rect.y, rect.w, rect.h, angle);
+        let fill = rainbow.map_or(brush, |(from, _)| crate::theme::with_opacity(from, opacity));
+        layer.ops.push(DrawOp::Polygon { points: corners.clone(), color: fill });
+        if let Some(outline) = outline {
+            let mut closed = corners;
+            closed.push(closed[0]);
+            layer.polyline(closed, style.highlight_thickness, outline);
+        }
+    } else {
+        match rainbow {
+            Some((from, to)) => {
+                layer.h_gradient(rect, (crate::theme::with_opacity(from, opacity), crate::theme::with_opacity(to, opacity)))
+            }
+            None => layer.rounded(rect, brush, gpui::Corners::all(radius)),
+        }
+        if let Some(outline) = outline.filter(|_| style.highlight_thickness > 0.0) {
+            // Avalonia centres the pen on the edge; the border here lies inside the rectangle.
+            let half = style.highlight_thickness / 2.0;
+            let stroke = Rect::new(rect.x - half, rect.y - half, rect.w + 2.0 * half, rect.h + 2.0 * half);
+            layer.bordered(stroke, gpui::rgba(0), radius + half, style.highlight_thickness, outline);
+        }
+    }
+    note_hover::paint(layer, rect, rainbow.map_or(brush, |(from, _)| from), hover_glow);
+    if rect.w < 8.0 || rect.h < 8.0 {
+        return;
+    }
     if vm.track_height < 10.0 || note.lyric.is_empty() {
         return;
     }
@@ -4868,9 +5018,12 @@ impl Render for PianoRoll {
             window.set_window_title(&title);
             self.title = title;
         }
-        let (show_portrait, show_icon) = {
+        let (show_portrait, show_icon, background_image) = {
             let prefs = preferences::get();
-            (prefs.show_portrait, prefs.show_icon)
+            let image = Some(std::path::PathBuf::from(&prefs.piano_roll_background_image))
+                .filter(|path| !prefs.piano_roll_background_image.is_empty() && path.is_file())
+                .map(|path| (path, prefs.piano_roll_background_opacity.clamp(0.0, 1.0) as f32));
+            (prefs.show_portrait, prefs.show_icon, image)
         };
         let singer = self.vm.part(project).and_then(|part| project.tracks.get(part.track_no)).and_then(|track| track.singer_ref.as_ref());
         self.singer_images.update(singer, show_portrait, show_icon);
@@ -4879,6 +5032,18 @@ impl Render for PianoRoll {
         }
         let (mut background, behind_portrait) = self.scene(project, main, &layout, window);
         let foreground = DrawList { layers: background.layers.split_off(behind_portrait) };
+        // UtauV `PianoRoll.axaml`: the background image fills the notes canvas, `UniformToFill`
+        // and clipped, below the portrait.
+        let background_image = background_image.map(|(path, opacity)| {
+            div()
+                .absolute()
+                .left(px(notes.x))
+                .top(px(notes.y))
+                .w(px(notes.w))
+                .h(px(notes.h))
+                .overflow_hidden()
+                .child(gpui::img(path).size_full().object_fit(gpui::ObjectFit::Cover).opacity(opacity))
+        });
         // `PortraitImage` sits at the top right of the notes canvas, 100 px from its right edge.
         // Its `Canvas` does not clip, so a tall portrait goes on behind the expressions.
         let portrait = self.singer_images.portrait.as_ref().filter(|_| self.vm.part(project).is_some()).map(|portrait| {
@@ -4959,6 +5124,7 @@ impl Render for PianoRoll {
                 .absolute()
                 .size_full(),
             )
+            .children(background_image)
             .children(portrait)
             .children(avatar)
             .child(

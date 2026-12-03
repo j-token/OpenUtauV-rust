@@ -48,6 +48,8 @@ pub enum MenuAction {
     LockStartTime(i32),
     PlaybackAutoScroll(i32),
     FullScreen,
+    /// `OnHidePianoRoll`.
+    HidePianoRoll,
     EditLyrics,
     /// The legacy plugin at this index of the plugins found.
     LegacyPlugin(usize),
@@ -70,11 +72,23 @@ pub enum PrefToggle {
     ShowGhostNotes,
     DetachPianoRoll,
     UseTrackColor,
+    PlaybackVerticalFollow,
+    PlaybackNoteHighlight,
+    PlaybackNoteBounce,
+    PlaybackNoteOrbit,
+    PlaybackPortraitSpin,
+    RainbowEffect,
 }
 
 impl PrefToggle {
     pub fn value(self, prefs: &mut SerializablePreferences) -> &mut bool {
         match self {
+            PrefToggle::PlaybackVerticalFollow => &mut prefs.show_playback_vertical_follow,
+            PrefToggle::PlaybackNoteHighlight => &mut prefs.show_playback_note_highlight,
+            PrefToggle::PlaybackNoteBounce => &mut prefs.show_playback_note_bounce,
+            PrefToggle::PlaybackNoteOrbit => &mut prefs.show_playback_note_orbit,
+            PrefToggle::PlaybackPortraitSpin => &mut prefs.show_playback_portrait_spin,
+            PrefToggle::RainbowEffect => &mut prefs.show_rainbow_effect,
             PrefToggle::LockPitchPoints => &mut prefs.lock_unselected_notes_pitch,
             PrefToggle::LockVibrato => &mut prefs.lock_unselected_notes_vibrato,
             PrefToggle::LockExpressions => &mut prefs.lock_unselected_notes_expressions,
@@ -455,7 +469,14 @@ pub fn menu_bar_items(strings: &Strings, index: usize, state: &MenuBarState, pre
                 check("prefs.appearance.showportrait", PrefToggle::ShowPortrait, prefs.show_portrait),
                 check("prefs.appearance.showicon", PrefToggle::ShowIcon, prefs.show_icon),
                 check("prefs.appearance.showghostnotes", PrefToggle::ShowGhostNotes, prefs.show_ghost_notes),
-                check("prefs.appearance.detachpianoroll", PrefToggle::DetachPianoRoll, prefs.detach_piano_roll),
+                item("pianoroll.menu.view.playbackeffects", None).children(vec![
+                    check("pianoroll.menu.view.playbackverticalfollow", PrefToggle::PlaybackVerticalFollow, prefs.show_playback_vertical_follow),
+                    check("pianoroll.menu.view.playbacknotehighlight", PrefToggle::PlaybackNoteHighlight, prefs.show_playback_note_highlight),
+                    check("pianoroll.menu.view.playbacknotebounce", PrefToggle::PlaybackNoteBounce, prefs.show_playback_note_bounce),
+                    check("pianoroll.menu.view.playbacknoteorbit", PrefToggle::PlaybackNoteOrbit, prefs.show_playback_note_orbit),
+                    check("pianoroll.menu.view.playbackportraitspin", PrefToggle::PlaybackPortraitSpin, prefs.show_playback_portrait_spin),
+                    check("pianoroll.menu.view.rainboweffect", PrefToggle::RainbowEffect, prefs.show_rainbow_effect),
+                ]),
                 check("prefs.appearance.trackcolor", PrefToggle::UseTrackColor, prefs.use_track_color),
                 item("menu.tools.fullscreen", Some(MenuAction::FullScreen)).gesture("F11"),
                 item("prefs.appearance.degree", None).children(vec![
@@ -472,6 +493,10 @@ pub fn menu_bar_items(strings: &Strings, index: usize, state: &MenuBarState, pre
                     scroll("prefs.playback.autoscrollmode.off", 0),
                     scroll("prefs.playback.autoscrollmode.stationarycursor", 1),
                     scroll("prefs.playback.autoscrollmode.pagescroll", 2),
+                ]),
+                item("pianoroll.menu.view.pianoroll", None).children(vec![
+                    check("pianoroll.menu.view.pianoroll.detach", PrefToggle::DetachPianoRoll, prefs.detach_piano_roll),
+                    item("pianoroll.menu.view.pianoroll.hide", Some(MenuAction::HidePianoRoll)),
                 ]),
             ]
         }

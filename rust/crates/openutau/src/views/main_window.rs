@@ -57,7 +57,7 @@ use welcome::WelcomePage;
 /// Windows reports a wheel notch as this many lines; Avalonia reports it as 1.
 const LINES_PER_NOTCH: f32 = 3.0;
 const PIXELS_PER_NOTCH: f32 = 120.0;
-const AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+const AUTOSAVE_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// `DocManager.MainScheduler` for the DAW bridge: its jobs run on this window's thread, which
 /// owns the document.
@@ -286,7 +286,7 @@ impl MainWindow {
             }
         });
         let playback_timer = cx.spawn_in(window, async move |this, cx| loop {
-            cx.background_executor().timer(playback::UPDATE_INTERVAL).await;
+            cx.background_executor().timer(playback::update_interval()).await;
             let updated = this.update_in(cx, |this, window, cx| {
                 let repaint = this.transport.tick(&mut this.doc);
                 let audio_loaded = crate::wave::apply_loaded_audio(this.doc.project_mut());
@@ -300,8 +300,14 @@ impl MainWindow {
                 break;
             }
         });
+        let mut last_autosave = std::time::Instant::now();
         let autosave_timer = cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(AUTOSAVE_INTERVAL).await;
+            cx.background_executor().timer(AUTOSAVE_TICK).await;
+            let interval = openutau_core::util::preferences::get().autosave_interval_sec.max(1) as u64;
+            if last_autosave.elapsed().as_secs() < interval {
+                continue;
+            }
+            last_autosave = std::time::Instant::now();
             let updated = this.update(cx, |this, cx| {
                 let result = this.doc.auto_save();
                 if !result.is_empty() {
@@ -3602,13 +3608,18 @@ impl MainWindow {
         let bar_number_width = |text: &str| menus::measure_text(window, text, font_size::TICK, family);
         let phrase_blocks = self.transport.phrase_blocks();
         // `PartControl` reads `Preferences.Default` on each render, so a change applies at once.
-        let render_status_in_track_bar = preferences::get().render_status_in_track_bar;
+        let (render_status_in_track_bar, use_track_color, track_color_opacity) = {
+            let prefs = preferences::get();
+            (prefs.render_status_in_track_bar, prefs.use_track_color, prefs.track_color_opacity.clamp(0.0, 1.0) as f32)
+        };
         let tracks_area = TracksArea { width: area.w, height: area.h };
         let mut list = paint::tracks_scene(&SceneInput {
             doc: &self.doc,
             vm: &self.vm,
             theme: &self.theme,
             render_status_in_track_bar,
+            use_track_color,
+            track_color_opacity,
             phrase_blocks: &phrase_blocks,
             playback: &self.playback,
             area: tracks_area,

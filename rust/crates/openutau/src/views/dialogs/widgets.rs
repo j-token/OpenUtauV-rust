@@ -153,7 +153,7 @@ pub fn line_height_label(text: impl Into<SharedString>, size: f32, color: Rgba, 
     label(text, size, color).mt(px(top))
 }
 
-/// The restyled `Button`: 20 px tall, padding 4,0,4,2, no border and no corner radius.
+/// The restyled `Button`: 20 px tall, padding 4,0,4,2, no border, `ButtonCornerRadius` corners.
 pub fn button(id: impl Into<SharedString>, text: &str, enabled: bool, look: &Look, on_click: ClickHandler) -> Stateful<Div> {
     let theme = look.theme;
     let pressed = look.button_background_pressed();
@@ -173,6 +173,7 @@ pub fn button(id: impl Into<SharedString>, text: &str, enabled: bool, look: &Loo
         .flex()
         .justify_center()
         .items_start()
+        .rounded(px(crate::theme::button_corner_radius()))
         .bg(background)
         .child(row_label(text.to_string(), FONT_SIZE, foreground, content_height));
     if enabled {
@@ -244,17 +245,19 @@ pub fn combo_box(
         .h(px(8.0))
         .child(stroke(vec![(1.0, CHEVRON_TOP), (7.0, CHEVRON_TOP + 6.0), (13.0, CHEVRON_TOP)], CHEVRON_THICKNESS, glyph_color));
     let content_height = CONTROL_HEIGHT - CONTENT_PADDING_BOTTOM;
+    let radius = px(crate::theme::ui_corner_radius());
     let mut combo = div()
         .id(id)
         .relative()
         .flex_none()
         .h(px(CONTROL_HEIGHT))
+        .rounded(radius)
         .bg(background)
         .pl(px(4.0))
         .overflow_hidden()
         .child(row_label(text.to_string(), FONT_SIZE, foreground, content_height))
         .child(chevron)
-        .child(border_overlay(border))
+        .child(border_overlay(border).rounded(radius))
         .child(bounds_probe(probe));
     if enabled {
         combo = combo.on_click(on_click);

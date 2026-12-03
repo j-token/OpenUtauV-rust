@@ -60,16 +60,16 @@ impl TrackColorDialog {
         }
     }
 
-    fn render_item(&self, index: usize, color: &TrackColor, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_item(&self, index: usize, color: &TrackColor, cell_width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let hover = self.look.theme.button_background_pointer_over;
         let mut item = div()
             .id(("track-color", index))
             .flex_none()
-            .w(px(CELL_SIZE.0))
+            .w(px(cell_width))
             .h(px(ITEM_HEIGHT))
             .py(px(ITEM_PADDING))
             // Centred as the original rounds it: the half pixel left over goes to the right.
-            .pl(px(((CELL_SIZE.0 - SWATCH_WIDTH) / 2.0).floor()))
+            .pl(px(((cell_width - SWATCH_WIDTH) / 2.0).floor().max(0.0)))
             .flex()
             .child(div().w(px(SWATCH_WIDTH)).h_full().rounded(px(2.0)).bg(color.accent))
             .tooltip(text_tip(self.look.theme, self.look.family, color.name))
@@ -87,11 +87,13 @@ impl Render for TrackColorDialog {
         let look = self.look;
         let theme = look.theme;
         let columns = TRACK_COLORS.len().div_ceil(ROWS);
+        // The `UniformGrid` shares the list's width out among the columns.
+        let cell_width = CELL_SIZE.0.min((SIZE.0 - 2.0 * LIST_MARGIN_X) / columns as f32);
         let mut list = div().flex_none().mx(px(LIST_MARGIN_X)).flex().flex_col();
         for (row, colors) in TRACK_COLORS.chunks(columns).enumerate() {
             let mut cells = div().flex_none().h(px(CELL_SIZE.1)).flex().items_center();
             for (column, color) in colors.iter().enumerate() {
-                cells = cells.child(self.render_item(row * columns + column, color, cx));
+                cells = cells.child(self.render_item(row * columns + column, color, cell_width, cx));
             }
             list = list.child(cells);
         }

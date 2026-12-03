@@ -1,6 +1,7 @@
 //! `PreferencesDialog` and `PreferencesViewModel`: a drawer of nine pages on the left and the
 //! selected page on the right. Every change is written to the preferences file at once, as
 //! the view model's `PersistOn` subscriptions do, and reported to the main window.
+//! UtauV: `OpenUtau/Views/PreferencesDialog.axaml`, `OpenUtau/Controls/NumberSlider.axaml`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,7 +18,7 @@ use openutau_core::util::preferences::{self, SerializablePreferences};
 
 use super::drop_down::{self, DropDown};
 use super::widgets::{
-    self, button, check_box, combo_box, label, row_label, slider, slider_value_at,
+    self, button, check_box, combo_box, label, row_label, slider, slider_enabled, slider_value_at,
     text_line_height, toggle_switch, BoundsCell, ClickHandler, Look, CONTROL_HEIGHT, FONT_SIZE, TOGGLE_HEIGHT,
 };
 use crate::i18n::{Strings, REGISTERED_LANGUAGES};
@@ -38,6 +39,8 @@ const BUTTON_PADDING_X: f32 = 4.0;
 const BUTTON_MIN_WIDTH: f32 = 50.0;
 const DROP_DOWN_MAX_HEIGHT: f32 = 504.0;
 const FONT_DROP_DOWN_MAX_HEIGHT: f32 = 320.0;
+/// The 24 px value box of UtauV's `NumberSlider`.
+const NUMBER_SLIDER_HEIGHT: f32 = 24.0;
 
 const PAGES: [&str; 9] = [
     "prefs.general",
@@ -74,6 +77,54 @@ const LYRICS_HELPERS: [&str; 16] = [
 const RENDERERS: [&str; 3] = ["WORLDLINE-R", "WORLDLINE-R1.1", "CLASSIC"];
 const MERGE_PHRASES_SECS: [&str; 5] = ["Auto", "2.5", "5", "7.5", "10"];
 const DIFFSINGER_STEPS: [i32; 9] = [2, 5, 10, 20, 50, 100, 200, 500, 1000];
+/// UtauV `PreferencesViewModel.AutosaveModeOptions`, shown through `AutosaveModeConverter`.
+const AUTOSAVE_MODES: [(&str, &str); 5] = [
+    ("BackupFile", "prefs.advanced.autosave.mode.backupfile"),
+    ("BackupsFolder", "prefs.advanced.autosave.mode.backupsfolder"),
+    ("OverwriteAutosaveFile", "prefs.advanced.autosave.mode.overwriteautosavefile"),
+    ("SaveInPlace", "prefs.advanced.autosave.mode.saveinplace"),
+    ("Off", "prefs.advanced.autosave.mode.off"),
+];
+/// UtauV `PreferencesViewModel.AutosaveIntervals`, in seconds.
+const AUTOSAVE_INTERVALS: [i32; 7] = [10, 15, 30, 60, 120, 300, 600];
+
+/// UtauV `AutosaveIntervalConverter`.
+fn autosave_interval_text(seconds: i32) -> String {
+    if seconds < 60 {
+        format!("{seconds} s")
+    } else {
+        format!("{} min", seconds / 60)
+    }
+}
+
+/// UtauV `DisplayInfo.MaxRefreshRate`: the primary display's rate, 240 when unknown, at least 60.
+fn max_refresh_rate() -> i32 {
+    #[cfg(windows)]
+    fn display_rate() -> Option<i32> {
+        use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, VREFRESH};
+        // SAFETY: the screen DC is released right after the one query.
+        unsafe {
+            let dc = GetDC(std::ptr::null_mut());
+            if dc.is_null() {
+                return None;
+            }
+            let hz = GetDeviceCaps(dc, VREFRESH as i32);
+            ReleaseDC(std::ptr::null_mut(), dc);
+            (hz > 1).then_some(hz)
+        }
+    }
+    #[cfg(not(windows))]
+    fn display_rate() -> Option<i32> {
+        None
+    }
+    static RATE: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *RATE.get_or_init(|| display_rate().unwrap_or(240).max(60))
+}
+
+/// `OS.WhereIs`: the first directory of `PATH` that holds `file`.
+fn where_is(file: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?).map(|dir| dir.join(file)).find(|path| path.is_file())
+}
 
 /// `Onnx.getRunnerOptions()` on this OS.
 fn onnx_runners() -> &'static [&'static str] {
@@ -143,6 +194,11 @@ enum Combo {
     DiffSingerSteps,
     DiffSingerStepsVariance,
     DiffSingerStepsPitch,
+    WindowsRenderBackend,
+    NoteFontFamily,
+    CrossPitchBlendMode,
+    AutosaveMode,
+    AutosaveInterval,
 }
 
 impl Combo {
@@ -185,6 +241,15 @@ impl Combo {
             Combo::DefaultRenderer => names(&RENDERERS),
             Combo::OtoEditor => names(&["OpenUtau", "vLabeler", "setParam"]),
             Combo::DiffSingerSteps | Combo::DiffSingerStepsVariance | Combo::DiffSingerStepsPitch => steps(),
+            Combo::WindowsRenderBackend => std::iter::once(SharedString::from(look.get("prefs.appearance.renderbackend.auto")))
+                .chain(names(&["ANGLE (D3D11)", "WGL (OpenGL)", "Software"]))
+                .collect(),
+            Combo::NoteFontFamily => font_families.iter().map(|f| SharedString::from(f.clone())).collect(),
+            Combo::CrossPitchBlendMode => {
+                keys(&["prefs.utau.crosspitchblend.mode.finalpitch", "prefs.utau.crosspitchblend.mode.notetone"])
+            }
+            Combo::AutosaveMode => keys(&AUTOSAVE_MODES.map(|(_, key)| key)),
+            Combo::AutosaveInterval => AUTOSAVE_INTERVALS.iter().map(|s| SharedString::from(autosave_interval_text(*s))).collect(),
         }
     }
 
@@ -221,6 +286,13 @@ impl Combo {
             Combo::DiffSingerSteps => steps(prefs.diff_singer_steps),
             Combo::DiffSingerStepsVariance => steps(prefs.diff_singer_steps_variance),
             Combo::DiffSingerStepsPitch => steps(prefs.diff_singer_steps_pitch),
+            Combo::WindowsRenderBackend => usize::try_from(prefs.windows_render_backend).ok().filter(|i| *i < 4),
+            Combo::NoteFontFamily => font_families.iter().position(|f| f.eq_ignore_ascii_case(&prefs.note_font_family)),
+            Combo::CrossPitchBlendMode => usize::try_from(prefs.cross_pitch_blend_mode).ok().filter(|i| *i < 2),
+            Combo::AutosaveMode => Some(AUTOSAVE_MODES.iter().position(|(mode, _)| *mode == prefs.autosave).unwrap_or(0)),
+            Combo::AutosaveInterval => {
+                Some(AUTOSAVE_INTERVALS.iter().position(|s| *s == prefs.autosave_interval_sec).unwrap_or(0))
+            }
         }
     }
 
@@ -263,6 +335,23 @@ impl Combo {
                 prefs.diff_singer_steps_variance = steps.unwrap_or(prefs.diff_singer_steps_variance)
             }
             Combo::DiffSingerStepsPitch => prefs.diff_singer_steps_pitch = steps.unwrap_or(prefs.diff_singer_steps_pitch),
+            Combo::WindowsRenderBackend => prefs.windows_render_backend = index as i32,
+            Combo::NoteFontFamily => {
+                if let Some(family) = font_families.get(index) {
+                    prefs.note_font_family = family.trim().to_string();
+                }
+            }
+            Combo::CrossPitchBlendMode => prefs.cross_pitch_blend_mode = index as i32,
+            Combo::AutosaveMode => {
+                if let Some((mode, _)) = AUTOSAVE_MODES.get(index) {
+                    prefs.autosave = mode.to_string();
+                }
+            }
+            Combo::AutosaveInterval => {
+                if let Some(seconds) = AUTOSAVE_INTERVALS.get(index) {
+                    prefs.autosave_interval_sec = *seconds;
+                }
+            }
         }
     }
 }
@@ -284,8 +373,6 @@ enum Toggle {
     ShowGhostNotes,
     RenderStatusInTrackBar,
     NoteHoverGlow,
-    ShowPlaybackNoteHighlight,
-    ShowPlaybackNoteBounce,
     ReduceAnimations,
     DetachPianoRoll,
     DiffSingerTensorCache,
@@ -294,6 +381,21 @@ enum Toggle {
     RememberMid,
     RememberUst,
     RememberVsqx,
+    LipSyncEnabled,
+    LipSyncInterpolation,
+    UseSingerFlyout,
+    DiffSingerBarStyle,
+    LowPerformanceMode,
+    UseCustomSingerTheme,
+    UseTrackColorInPianoRoll,
+    ShowWaveformPhraseBoundaries,
+    PitchEditMode,
+    ExtendEndingPhonemes,
+    ExperimentalCrossPitchBlend,
+    DiffSingerTakeLock,
+    DiffSingerLocalRetaking,
+    DiffSingerAutoSp,
+    DiffSingerShowRenderPhraseBoundaries,
 }
 
 impl Toggle {
@@ -314,8 +416,6 @@ impl Toggle {
             Toggle::ShowGhostNotes => &mut prefs.show_ghost_notes,
             Toggle::RenderStatusInTrackBar => &mut prefs.render_status_in_track_bar,
             Toggle::NoteHoverGlow => &mut prefs.note_hover_glow,
-            Toggle::ShowPlaybackNoteHighlight => &mut prefs.show_playback_note_highlight,
-            Toggle::ShowPlaybackNoteBounce => &mut prefs.show_playback_note_bounce,
             Toggle::ReduceAnimations => &mut prefs.reduce_animations,
             Toggle::DetachPianoRoll => &mut prefs.detach_piano_roll,
             Toggle::DiffSingerTensorCache => &mut prefs.diff_singer_tensor_cache,
@@ -324,6 +424,21 @@ impl Toggle {
             Toggle::RememberMid => &mut prefs.remember_mid,
             Toggle::RememberUst => &mut prefs.remember_ust,
             Toggle::RememberVsqx => &mut prefs.remember_vsqx,
+            Toggle::LipSyncEnabled => &mut prefs.lip_sync_enabled,
+            Toggle::LipSyncInterpolation => &mut prefs.lip_sync_interpolation,
+            Toggle::UseSingerFlyout => &mut prefs.use_singer_flyout,
+            Toggle::DiffSingerBarStyle => &mut prefs.diff_singer_bar_style,
+            Toggle::LowPerformanceMode => &mut prefs.low_performance_mode,
+            Toggle::UseCustomSingerTheme => &mut prefs.use_custom_singer_theme,
+            Toggle::UseTrackColorInPianoRoll => &mut prefs.use_track_color_in_piano_roll,
+            Toggle::ShowWaveformPhraseBoundaries => &mut prefs.show_waveform_phrase_boundaries,
+            Toggle::PitchEditMode => &mut prefs.pitch_edit_mode,
+            Toggle::ExtendEndingPhonemes => &mut prefs.extend_ending_phonemes,
+            Toggle::ExperimentalCrossPitchBlend => &mut prefs.experimental_cross_pitch_blend,
+            Toggle::DiffSingerTakeLock => &mut prefs.diff_singer_take_lock,
+            Toggle::DiffSingerLocalRetaking => &mut prefs.diff_singer_local_retaking,
+            Toggle::DiffSingerAutoSp => &mut prefs.diff_singer_auto_sp,
+            Toggle::DiffSingerShowRenderPhraseBoundaries => &mut prefs.diff_singer_show_render_phrase_boundaries,
         }
     }
 }
@@ -336,10 +451,27 @@ enum Fader {
     MetronomeLowFrequency,
     NumRenderThreads,
     DiffSingerDepth,
+    HighlightFadeIn,
+    HighlightFadeOut,
+    NoteBounceHeight,
+    NoteBounceDuration,
+    VerticalFollowMargin,
+    VerticalFollowDamping,
+    ButtonCornerRadius,
+    UiCornerRadius,
+    PlaybackUpdateRate,
+    BackgroundImageOpacity,
+    NoteCornerRadius,
+    NoteOpacity,
+    NoteHighlightThickness,
+    TrackColorOpacity,
+    PitchEditDim,
+    DiffSingerAutoSpMs,
 }
 
 impl Fader {
-    /// Minimum, maximum and `TickFrequency`.
+    /// Minimum, maximum and the step the value snaps to: `TickFrequency`, or a step finer than
+    /// the shown digits where `IsSnapToTickEnabled` is off.
     fn range(self) -> (f64, f64, f64) {
         match self {
             Fader::PlayPosMarkerMargin => (0.0, 1.0, 0.1),
@@ -348,6 +480,17 @@ impl Fader {
             Fader::MetronomeLowFrequency => (20.0, 3000.0, 1.0),
             Fader::NumRenderThreads => (1.0, logical_core_count() as f64, 1.0),
             Fader::DiffSingerDepth => (0.0, 100.0, 1.0),
+            Fader::HighlightFadeIn | Fader::HighlightFadeOut => (0.1, 20.0, 0.1),
+            Fader::NoteBounceHeight => (1.0, 40.0, 1.0),
+            Fader::NoteBounceDuration => (0.05, 2.0, 0.05),
+            Fader::VerticalFollowMargin => (0.0, 10.0, 0.5),
+            Fader::VerticalFollowDamping => (1.0, 20.0, 0.5),
+            Fader::ButtonCornerRadius | Fader::UiCornerRadius | Fader::NoteCornerRadius => (0.0, 10.0, 0.1),
+            Fader::PlaybackUpdateRate => (30.0, max_refresh_rate() as f64, 1.0),
+            Fader::BackgroundImageOpacity => (0.0, 1.0, 0.01),
+            Fader::NoteOpacity | Fader::TrackColorOpacity | Fader::PitchEditDim => (0.0, 100.0, 1.0),
+            Fader::NoteHighlightThickness => (0.5, 6.0, 0.1),
+            Fader::DiffSingerAutoSpMs => (10.0, 200.0, 5.0),
         }
     }
 
@@ -359,9 +502,26 @@ impl Fader {
             Fader::MetronomeLowFrequency => prefs.metronome_low_frequency as f64,
             Fader::NumRenderThreads => prefs.num_render_threads as f64,
             Fader::DiffSingerDepth => prefs.diff_singer_depth * 100.0,
+            Fader::HighlightFadeIn => prefs.playback_highlight_fade_in_per_second,
+            Fader::HighlightFadeOut => prefs.playback_highlight_fade_out_per_second,
+            Fader::NoteBounceHeight => prefs.playback_note_bounce_height,
+            Fader::NoteBounceDuration => prefs.playback_note_bounce_duration,
+            Fader::VerticalFollowMargin => prefs.playback_vertical_follow_margin,
+            Fader::VerticalFollowDamping => prefs.playback_vertical_follow_damping,
+            Fader::ButtonCornerRadius => prefs.button_corner_radius,
+            Fader::UiCornerRadius => prefs.ui_corner_radius,
+            Fader::PlaybackUpdateRate => prefs.playback_update_rate.clamp(30, max_refresh_rate()) as f64,
+            Fader::BackgroundImageOpacity => prefs.piano_roll_background_opacity,
+            Fader::NoteCornerRadius => prefs.note_corner_radius,
+            Fader::NoteOpacity => prefs.note_opacity * 100.0,
+            Fader::NoteHighlightThickness => prefs.note_highlight_thickness.max(0.5),
+            Fader::TrackColorOpacity => prefs.track_color_opacity * 100.0,
+            Fader::PitchEditDim => prefs.pitch_edit_dim,
+            Fader::DiffSingerAutoSpMs => prefs.diff_singer_auto_sp_ms as f64,
         }
     }
 
+    /// The view model's subscriptions, with their clamps.
     fn set(self, prefs: &mut SerializablePreferences, value: f64) {
         match self {
             Fader::PlayPosMarkerMargin => prefs.play_pos_marker_margin = value,
@@ -370,26 +530,70 @@ impl Fader {
             Fader::MetronomeLowFrequency => prefs.metronome_low_frequency = value.round() as i32,
             Fader::NumRenderThreads => prefs.num_render_threads = value.round() as i32,
             Fader::DiffSingerDepth => prefs.diff_singer_depth = value / 100.0,
+            Fader::HighlightFadeIn => prefs.playback_highlight_fade_in_per_second = value,
+            Fader::HighlightFadeOut => prefs.playback_highlight_fade_out_per_second = value,
+            Fader::NoteBounceHeight => prefs.playback_note_bounce_height = value,
+            Fader::NoteBounceDuration => prefs.playback_note_bounce_duration = value,
+            Fader::VerticalFollowMargin => prefs.playback_vertical_follow_margin = value,
+            Fader::VerticalFollowDamping => prefs.playback_vertical_follow_damping = value,
+            Fader::ButtonCornerRadius => prefs.button_corner_radius = value.clamp(0.0, 10.0),
+            Fader::UiCornerRadius => prefs.ui_corner_radius = value.clamp(0.0, 10.0),
+            Fader::PlaybackUpdateRate => prefs.playback_update_rate = value.round() as i32,
+            Fader::BackgroundImageOpacity => prefs.piano_roll_background_opacity = value.clamp(0.0, 1.0),
+            Fader::NoteCornerRadius => prefs.note_corner_radius = value.clamp(0.0, 10.0),
+            Fader::NoteOpacity => prefs.note_opacity = (value / 100.0).clamp(0.0, 1.0),
+            Fader::NoteHighlightThickness => prefs.note_highlight_thickness = value.clamp(0.5, 6.0),
+            Fader::TrackColorOpacity => prefs.track_color_opacity = (value / 100.0).clamp(0.0, 1.0),
+            Fader::PitchEditDim => prefs.pitch_edit_dim = value,
+            Fader::DiffSingerAutoSpMs => prefs.diff_singer_auto_sp_ms = value.round() as i32,
         }
     }
 
-    /// The `StringFormat` of the value next to the slider.
+    /// The `StringFormat` or `NumberSlider.Format` of the value next to the slider.
     fn text(self, value: f64) -> String {
         match self {
-            Fader::PlayPosMarkerMargin => format!("{value:.1}"),
-            Fader::DiffSingerDepth => format!("{}%", value.round()),
+            Fader::PlayPosMarkerMargin
+            | Fader::HighlightFadeIn
+            | Fader::HighlightFadeOut
+            | Fader::VerticalFollowMargin
+            | Fader::VerticalFollowDamping
+            | Fader::ButtonCornerRadius
+            | Fader::UiCornerRadius
+            | Fader::NoteCornerRadius
+            | Fader::NoteHighlightThickness => format!("{value:.1}"),
+            Fader::NoteBounceDuration | Fader::BackgroundImageOpacity => format!("{value:.2}"),
+            Fader::DiffSingerDepth | Fader::NoteOpacity | Fader::TrackColorOpacity | Fader::PitchEditDim => {
+                format!("{}%", value.round())
+            }
+            Fader::PlaybackUpdateRate => format!("{} Hz", value.round()),
             _ => format!("{}", value.round()),
         }
     }
 
-    /// Right-clicking a metronome slider restores its default.
+    /// Right-clicking a metronome slider restores its default, as does right-clicking a
+    /// `NumberSlider` with its `Default`.
     fn default_on_right_click(self) -> Option<f64> {
         let defaults = SerializablePreferences::default();
         match self {
             Fader::MetronomeVolume => Some(defaults.metronome_volume as f64),
             Fader::MetronomeHighFrequency => Some(defaults.metronome_high_frequency as f64),
             Fader::MetronomeLowFrequency => Some(defaults.metronome_low_frequency as f64),
-            _ => None,
+            Fader::PlayPosMarkerMargin => Some(0.9),
+            Fader::NumRenderThreads => Some(2.0),
+            Fader::DiffSingerDepth | Fader::NoteOpacity | Fader::TrackColorOpacity => Some(100.0),
+            Fader::HighlightFadeIn => Some(8.0),
+            Fader::HighlightFadeOut => Some(6.2),
+            Fader::NoteBounceHeight => Some(12.0),
+            Fader::NoteBounceDuration => Some(0.25),
+            Fader::VerticalFollowMargin => Some(1.5),
+            Fader::VerticalFollowDamping => Some(3.0),
+            Fader::ButtonCornerRadius | Fader::UiCornerRadius => Some(0.0),
+            Fader::BackgroundImageOpacity => Some(0.5),
+            Fader::NoteCornerRadius => Some(2.0),
+            Fader::NoteHighlightThickness => Some(1.0),
+            Fader::PitchEditDim => Some(59.0),
+            Fader::DiffSingerAutoSpMs => Some(40.0),
+            Fader::PlaybackUpdateRate => None,
         }
     }
 }
@@ -448,12 +652,12 @@ pub struct PreferencesDialog {
 
 /// `ThemeManager.GetAvailableThemes`.
 fn available_themes() -> Vec<String> {
-    let custom = crate::custom_theme::list_themes().into_iter().map(|(name, _)| name);
-    ["Light".to_string(), "Dark".to_string()].into_iter().chain(custom).collect()
+    let custom = crate::custom_theme::list_themes().into_iter().map(|(name, _)| name).filter(|name| !crate::theme::is_built_in_theme(name));
+    crate::theme::BUILT_IN_THEMES.iter().map(|name| name.to_string()).chain(custom).collect()
 }
 
 fn is_theme_editable(name: &str) -> bool {
-    name != "Light" && name != "Dark"
+    !crate::theme::is_built_in_theme(name)
 }
 
 /// `on_changed` follows every change of a preference; `on_singers_refreshed` follows the
@@ -734,6 +938,104 @@ impl PreferencesDialog {
             .into_any_element()
     }
 
+    /// UtauV `NumberSlider`, `ColumnDefinitions="*,12,54,12,*"`: the label, the value in a 54x24
+    /// box and the slider. Right-clicking the row restores its `Default`. The value box shows
+    /// the value but takes no typing.
+    fn number_slider_row(&mut self, key: &'static str, fader: Fader, margin_top: f32, enabled: bool, cx: &mut Context<Self>) -> AnyElement {
+        let look = self.look;
+        let theme = look.theme;
+        let value = fader.value(&preferences::get());
+        let radius = crate::theme::ui_corner_radius();
+        let color = if enabled { theme.foreground } else { theme.foreground_disabled };
+        let slider = self.fader_slider(fader, value, enabled, cx).flex_1().min_w_0().mt(px(widgets::centered(NUMBER_SLIDER_HEIGHT, CONTROL_HEIGHT)));
+        let value_box = div()
+            .flex_none()
+            .w(px(54.0))
+            .h(px(NUMBER_SLIDER_HEIGHT))
+            .pl(px(4.0))
+            .rounded(px(radius))
+            .border_1()
+            .border_color(look.border())
+            .bg(theme.background)
+            .overflow_hidden()
+            .child(row_label(fader.text(value), 12.0, color, NUMBER_SLIDER_HEIGHT - 2.0));
+        let mut row = div()
+            .mt(px(margin_top))
+            .h(px(NUMBER_SLIDER_HEIGHT))
+            .flex()
+            .items_start()
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(row_label(look.get(key), FONT_SIZE, color, NUMBER_SLIDER_HEIGHT)))
+            .child(div().flex_none().w(px(12.0)))
+            .child(value_box)
+            .child(div().flex_none().w(px(12.0)))
+            .child(slider);
+        if enabled {
+            row = row.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    if let Some(default) = fader.default_on_right_click() {
+                        let (min, max, _) = fader.range();
+                        this.change(cx, |prefs| fader.set(prefs, default.clamp(min, max)));
+                    }
+                }),
+            );
+        }
+        row.into_any_element()
+    }
+
+    /// A slider that the left button drags while `enabled`.
+    fn fader_slider(&mut self, fader: Fader, value: f64, enabled: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let (min, max, _) = fader.range();
+        let probe = self.fader_bounds.entry(fader).or_default().clone();
+        let slider = div().id(SharedString::from(format!("{fader:?}"))).child(slider_enabled(value, min, max, &self.look, probe, enabled));
+        if !enabled {
+            return slider;
+        }
+        slider.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.dragging = Some(fader);
+                this.drag_fader(fader, event.position.x, cx);
+            }),
+        )
+    }
+
+    /// `TextBlock.group-header`: bold 13 px, 18 px above and 4 px below.
+    fn group_header(&self, key: &'static str) -> AnyElement {
+        div()
+            .pt(px(18.0))
+            .pb(px(4.0))
+            .child(label(self.look.get(key), 13.0, self.look.theme.foreground).font_weight(gpui::FontWeight::BOLD))
+            .into_any_element()
+    }
+
+    /// A wrapped 11 px hint under a setting, at the given opacity.
+    fn hint(&self, key: &'static str, opacity: f32) -> AnyElement {
+        let text = self.look.get(key);
+        div()
+            .text_size(px(RESTART_NOTE_SIZE))
+            .line_height(px(text_line_height(text, RESTART_NOTE_SIZE)))
+            .text_color(crate::theme::with_opacity(self.look.theme.foreground, opacity))
+            .child(text)
+            .into_any_element()
+    }
+
+    /// A text that fills a `ColumnDefinitions="*,Auto,Auto"` row beside its buttons, with
+    /// `none_key`'s text when `text` is empty.
+    fn file_row(&self, text: &str, none_key: &'static str, buttons: Vec<gpui::Stateful<gpui::Div>>) -> AnyElement {
+        let theme = self.look.theme;
+        let text = if text.is_empty() { self.look.get(none_key).to_string() } else { text.to_string() };
+        let count = buttons.len();
+        div()
+            .mt(px(2.0))
+            .h(px(CONTROL_HEIGHT + 8.0))
+            .flex()
+            .items_start()
+            .child(div().flex_1().min_w_0().overflow_hidden().ml(px(4.0)).mr(px(6.0)).child(row_label(text, FONT_SIZE, theme.foreground, CONTROL_HEIGHT + 8.0)))
+            .children(buttons.into_iter().enumerate().map(|(i, b)| b.my(px(4.0)).when(i + 1 < count, |b| b.mr(px(5.0)))))
+            .into_any_element()
+    }
+
     fn drag_fader(&mut self, fader: Fader, x: gpui::Pixels, cx: &mut Context<Self>) {
         let (min, max, tick) = fader.range();
         let Some(value) = self.fader_bounds.get(&fader).and_then(|probe| slider_value_at(probe, x, min, max, tick)) else {
@@ -838,7 +1140,13 @@ impl PreferencesDialog {
             self.combo_row(Combo::LockStartTime, true, cx),
             self.heading("prefs.playback.autoscroll", 10.0),
             self.combo_row(Combo::AutoScroll, true, cx),
-            self.fader_row("prefs.playback.cursorposition", Fader::PlayPosMarkerMargin, 20.0, 10.0, cx),
+            self.number_slider_row("prefs.playback.cursorposition", Fader::PlayPosMarkerMargin, 10.0, true, cx),
+            self.number_slider_row("prefs.playback.notehighlight.fadein", Fader::HighlightFadeIn, 10.0, true, cx),
+            self.number_slider_row("prefs.playback.notehighlight.fadeout", Fader::HighlightFadeOut, 10.0, true, cx),
+            self.number_slider_row("prefs.playback.notebounce.height", Fader::NoteBounceHeight, 10.0, true, cx),
+            self.number_slider_row("prefs.playback.notebounce.duration", Fader::NoteBounceDuration, 10.0, true, cx),
+            self.number_slider_row("prefs.playback.verticalfollow.margin", Fader::VerticalFollowMargin, 10.0, true, cx),
+            self.number_slider_row("prefs.playback.verticalfollow.damping", Fader::VerticalFollowDamping, 10.0, true, cx),
             self.heading("prefs.playback.metronome", 10.0),
             self.fader_row("prefs.playback.metronome.volume", Fader::MetronomeVolume, 30.0, 10.0, cx),
             self.fader_row("prefs.playback.metronome.highfrequency", Fader::MetronomeHighFrequency, 40.0, 10.0, cx),
@@ -931,7 +1239,7 @@ impl PreferencesDialog {
         drop(prefs);
         let mut rows = vec![
             self.toggle_row("prefs.rendering.prerender", Toggle::PreRender, 0.0, cx),
-            self.fader_row("prefs.rendering.threads.numthreads", Fader::NumRenderThreads, 16.0, 0.0, cx),
+            self.number_slider_row("prefs.rendering.threads.numthreads", Fader::NumRenderThreads, 0.0, true, cx),
         ];
         if high_threads {
             let warning = self.look.get("prefs.rendering.threads.cpuwarn");
@@ -1029,6 +1337,9 @@ impl PreferencesDialog {
         let prefs = preferences::get();
         let scale = prefs.ui_scale;
         let font_path = prefs.ui_font_path.clone();
+        let background_image = prefs.piano_roll_background_image.clone();
+        let lip_sync = prefs.lip_sync_enabled;
+        let note_font_visible = !prefs.use_ui_font_for_notes;
         drop(prefs);
         let theme_row = div()
             .flex()
@@ -1061,7 +1372,6 @@ impl PreferencesDialog {
             .child(div().flex_1())
             .child(reset_scale.min_w(px(60.0)).my(px(4.0)))
             .into_any_element();
-        let font_text = if font_path.is_empty() { self.look.get("prefs.appearance.customfont.none").to_string() } else { font_path };
         let select_font = self.action_button("select-font", "button.select", cx, |_, _, cx| {
             let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
             let paths = cx.prompt_for_paths(options);
@@ -1094,38 +1404,118 @@ impl PreferencesDialog {
                 prefs.ui_font_family = String::new();
             });
         });
-        let font_row = div()
-            .mt(px(2.0))
-            .h(px(CONTROL_HEIGHT + 8.0))
-            .flex()
-            .items_start()
-            .child(div().flex_1().ml(px(4.0)).mr(px(6.0)).child(row_label(font_text, FONT_SIZE, theme.foreground, CONTROL_HEIGHT + 8.0)))
-            .child(select_font.mr(px(5.0)).mt(px(4.0)))
-            .child(reset_font.my(px(4.0)))
-            .into_any_element();
-        vec![
-            self.heading("prefs.appearance.theme", 10.0),
-            theme_row,
+        let font_row = self.file_row(&font_path, "prefs.appearance.customfont.none", vec![select_font, reset_font]);
+        let select_image = self.action_button("select-bg-image", "button.select", cx, |_, _, cx| {
+            let options = PathPromptOptions { files: true, directories: false, multiple: false, prompt: None };
+            let paths = cx.prompt_for_paths(options);
+            cx.spawn(async move |this, cx| {
+                let Ok(Ok(Some(paths))) = paths.await else {
+                    return;
+                };
+                let Some(path) = paths.into_iter().next().filter(|p| p.is_file()) else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.change(cx, |prefs| prefs.piano_roll_background_image = path.to_string_lossy().into_owned());
+                });
+            })
+            .detach();
+        });
+        let reset_image = self.action_button("reset-bg-image", "button.reset", cx, |this, _, cx| {
+            this.change(cx, |prefs| prefs.piano_roll_background_image = String::new());
+        });
+        let image_row = self.file_row(&background_image, "prefs.appearance.bgimage.none", vec![select_image, reset_image]);
+        let no_click: ClickHandler = Box::new(|_, _, _| {});
+        let manage_singer_themes = button("manage-singer-themes", self.look.get("prefs.appearance.singerthemes.manage"), false, &self.look, no_click)
+            .min_w(px(50.0));
+        let update_rate = Fader::PlaybackUpdateRate.value(&preferences::get());
+        let update_rate_rows = [
+            div()
+                .mt(px(10.0))
+                .flex()
+                .justify_between()
+                .child(label(self.look.get("prefs.appearance.playbackupdaterate"), FONT_SIZE, theme.foreground))
+                .child(label(Fader::PlaybackUpdateRate.text(update_rate), FONT_SIZE, theme.foreground))
+                .into_any_element(),
+            self.hint("prefs.appearance.playbackupdaterate.hint", 0.6),
+            self.fader_slider(Fader::PlaybackUpdateRate, update_rate, true, cx).w_full().into_any_element(),
+        ];
+        let mut rows = vec![
+            self.group_header("prefs.appearance.group.general"),
+            self.number_slider_row("prefs.appearance.buttonradius", Fader::ButtonCornerRadius, 10.0, true, cx),
+            self.number_slider_row("prefs.appearance.uiradius", Fader::UiCornerRadius, 5.0, true, cx),
+            self.toggle_row("prefs.appearance.showportrait", Toggle::ShowPortrait, 5.0, cx),
+            self.toggle_row("prefs.appearance.showicon", Toggle::ShowIcon, 5.0, cx),
+            self.toggle_row("prefs.appearance.lipsync", Toggle::LipSyncEnabled, 5.0, cx),
+            self.toggle_row_enabled("prefs.appearance.lipsyncinterpolation", Toggle::LipSyncInterpolation, 5.0, lip_sync, cx),
+            self.toggle_row("prefs.appearance.usesingerflyout", Toggle::UseSingerFlyout, 5.0, cx),
+            self.toggle_row("prefs.appearance.diffsingerbarstyle", Toggle::DiffSingerBarStyle, 5.0, cx),
+            self.toggle_row("prefs.appearance.reduceanimations", Toggle::ReduceAnimations, 5.0, cx),
+            self.toggle_row("prefs.appearance.lowperformance", Toggle::LowPerformanceMode, 5.0, cx),
+            self.hint("prefs.appearance.lowperformance.hint", 0.6),
+        ];
+        rows.extend(update_rate_rows);
+        if cfg!(windows) {
+            rows.extend([
+                self.heading("prefs.appearance.renderbackend", 5.0),
+                self.hint("prefs.appearance.renderbackend.hint", 0.6),
+                self.combo_row(Combo::WindowsRenderBackend, true, cx),
+            ]);
+        }
+        rows.extend([
             self.heading("prefs.appearance.uiscale", 10.0),
             scale_row,
+            self.group_header("prefs.appearance.group.theme"),
+            self.heading("prefs.appearance.theme", 10.0),
+            theme_row,
+            self.toggle_row("prefs.appearance.singerthemes.enabled", Toggle::UseCustomSingerTheme, 10.0, cx),
+            div().mt(px(6.0)).flex().child(manage_singer_themes).into_any_element(),
+            self.heading("prefs.appearance.bgimage", 10.0),
+            image_row,
+            self.number_slider_row("prefs.appearance.bgimage.opacity", Fader::BackgroundImageOpacity, 5.0, true, cx),
+            self.group_header("prefs.appearance.group.font"),
             self.heading("prefs.appearance.customfont", 10.0),
             font_row,
             self.heading("prefs.appearance.customfont.family", 4.0),
             div().mt(px(2.0)).child(self.combo(Combo::UiFontFamily, true, cx).w_full()).into_any_element(),
             self.toggle_row("prefs.appearance.customfont.notes", Toggle::UseUiFontForNotes, 5.0, cx),
-            self.heading("prefs.appearance.degree", 10.0),
-            self.combo_row(Combo::DegreeStyle, true, cx),
-            self.toggle_row("prefs.appearance.trackcolor", Toggle::UseTrackColor, 5.0, cx),
-            self.toggle_row("prefs.appearance.showportrait", Toggle::ShowPortrait, 5.0, cx),
-            self.toggle_row("prefs.appearance.showicon", Toggle::ShowIcon, 5.0, cx),
+        ]);
+        if note_font_visible {
+            let reset_note_font = self.action_button("reset-note-font", "button.reset", cx, |this, _, cx| {
+                this.change(cx, |prefs| prefs.note_font_family = String::new());
+            });
+            rows.extend([
+                self.heading("prefs.appearance.customfont.notesfamily", 4.0),
+                div()
+                    .mt(px(2.0))
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().min_w_0().child(self.combo(Combo::NoteFontFamily, true, cx).w_full()))
+                    .child(reset_note_font.ml(px(5.0)))
+                    .into_any_element(),
+            ]);
+        }
+        rows.extend([
+            self.group_header("prefs.appearance.group.notes"),
+            self.number_slider_row("prefs.appearance.noteradius", Fader::NoteCornerRadius, 10.0, true, cx),
+            self.number_slider_row("prefs.appearance.noteopacity", Fader::NoteOpacity, 5.0, true, cx),
+            self.number_slider_row("prefs.appearance.notehighlight", Fader::NoteHighlightThickness, 5.0, true, cx),
             self.toggle_row("prefs.appearance.showghostnotes", Toggle::ShowGhostNotes, 5.0, cx),
             self.toggle_row("prefs.appearance.renderbackground", Toggle::RenderStatusInTrackBar, 5.0, cx),
             self.toggle_row("prefs.appearance.notehoverglow", Toggle::NoteHoverGlow, 5.0, cx),
-            self.toggle_row("prefs.appearance.playbacknotehighlight", Toggle::ShowPlaybackNoteHighlight, 5.0, cx),
-            self.toggle_row("prefs.appearance.playbacknotebounce", Toggle::ShowPlaybackNoteBounce, 5.0, cx),
-            self.toggle_row("prefs.appearance.reduceanimations", Toggle::ReduceAnimations, 5.0, cx),
+            self.group_header("prefs.appearance.group.trackcolors"),
+            self.toggle_row("prefs.appearance.trackcolor", Toggle::UseTrackColor, 5.0, cx),
+            self.toggle_row("prefs.appearance.trackcolor.pianoroll", Toggle::UseTrackColorInPianoRoll, 5.0, cx),
+            self.number_slider_row("prefs.appearance.trackcolor.opacity", Fader::TrackColorOpacity, 5.0, true, cx),
+            self.group_header("prefs.appearance.group.pianoroll"),
+            self.heading("prefs.appearance.degree", 10.0),
+            self.combo_row(Combo::DegreeStyle, true, cx),
             self.toggle_row("prefs.appearance.detachpianoroll", Toggle::DetachPianoRoll, 5.0, cx),
-        ]
+            self.toggle_row("prefs.waveformphraseboundaries", Toggle::ShowWaveformPhraseBoundaries, 5.0, cx),
+            self.toggle_row("prefs.appearance.pitcheditmode", Toggle::PitchEditMode, 5.0, cx),
+            self.number_slider_row("prefs.appearance.pitcheditdim", Fader::PitchEditDim, 5.0, true, cx),
+        ]);
+        rows
     }
 
     fn utau_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1145,6 +1535,11 @@ impl PreferencesDialog {
         let select_set_param = self.action_button("select-setparam", "button.select", cx, |this, _, cx| {
             this.pick_file(cx, |prefs, path| prefs.set_param_path = path);
         });
+        let cross_pitch_blend = preferences::get().experimental_cross_pitch_blend;
+        let disabled_heading = |this: &Self, key: &'static str, enabled: bool| {
+            let color = if enabled { this.look.theme.foreground } else { this.look.theme.foreground_disabled };
+            div().pt(px(5.0)).child(label(this.look.get(key), FONT_SIZE, color)).into_any_element()
+        };
         vec![
             self.heading("prefs.rendering.defaultrenderer", 10.0),
             self.combo_row(Combo::DefaultRenderer, true, cx),
@@ -1156,6 +1551,15 @@ impl PreferencesDialog {
             self.heading("prefs.otoeditor.setparampath", 10.0),
             div().py(px(4.0)).child(self.path_box(&set_param, true, Self::page_width(window), window)).into_any_element(),
             self.button_row(vec![reset_set_param, select_set_param]),
+            self.toggle_row("prefs.extendendingphonemes", Toggle::ExtendEndingPhonemes, 0.0, cx),
+            div()
+                .pt(px(16.0))
+                .child(label(self.look.get("prefs.utau.crosspitchblend"), FONT_SIZE, self.look.theme.foreground).font_weight(gpui::FontWeight::BOLD))
+                .into_any_element(),
+            self.hint("prefs.utau.crosspitchblend.desc", 0.7),
+            self.toggle_row("prefs.utau.crosspitchblend.enable", Toggle::ExperimentalCrossPitchBlend, 5.0, cx),
+            disabled_heading(self, "prefs.utau.crosspitchblend.mode", cross_pitch_blend),
+            div().child(self.combo(Combo::CrossPitchBlendMode, cross_pitch_blend, cx).w_full()).into_any_element(),
         ]
     }
 
@@ -1175,7 +1579,10 @@ impl PreferencesDialog {
     }
 
     fn diffsinger_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let tensor_cache = preferences::get().diff_singer_tensor_cache;
+        let prefs = preferences::get();
+        let tensor_cache = prefs.diff_singer_tensor_cache;
+        let auto_sp = prefs.diff_singer_auto_sp;
+        drop(prefs);
         vec![
             self.heading("prefs.rendering.diffsingersteps", 10.0),
             self.combo_row(Combo::DiffSingerSteps, true, cx),
@@ -1183,7 +1590,7 @@ impl PreferencesDialog {
             self.combo_row(Combo::DiffSingerStepsVariance, true, cx),
             self.heading("prefs.rendering.diffsingerstepspitch", 10.0),
             self.combo_row(Combo::DiffSingerStepsPitch, true, cx),
-            self.fader_row("prefs.rendering.diffsingerdepth", Fader::DiffSingerDepth, 40.0, 10.0, cx),
+            self.number_slider_row("prefs.rendering.diffsingerdepth", Fader::DiffSingerDepth, 10.0, true, cx),
             self.toggle_row("prefs.cache.diffsingertensorcache", Toggle::DiffSingerTensorCache, 5.0, cx),
             self.toggle_row_enabled(
                 "prefs.rendering.diffsingervariancelocalpitchpatch",
@@ -1192,11 +1599,16 @@ impl PreferencesDialog {
                 tensor_cache,
                 cx,
             ),
+            self.toggle_row("prefs.rendering.diffsingertakelock", Toggle::DiffSingerTakeLock, 5.0, cx),
             self.toggle_row("prefs.appearance.diffsingerlangcodehide", Toggle::DiffSingerLangCodeHide, 5.0, cx),
+            self.toggle_row("prefs.rendering.diffsingerpitchlocalretaking", Toggle::DiffSingerLocalRetaking, 5.0, cx),
+            self.toggle_row("prefs.rendering.diffsingerautosp", Toggle::DiffSingerAutoSp, 5.0, cx),
+            self.number_slider_row("prefs.rendering.diffsingerautospms", Fader::DiffSingerAutoSpMs, 5.0, auto_sp, cx),
+            self.toggle_row("prefs.diffsinger.renderphraseboundaries", Toggle::DiffSingerShowRenderPhraseBoundaries, 5.0, cx),
         ]
     }
 
-    fn advanced_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn advanced_page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.look.theme;
         let row = |this: &Self, toggle: Toggle, text: &'static str, cx: &mut Context<Self>| {
             let checked = *toggle.value(&mut preferences::get_mut());
@@ -1221,7 +1633,37 @@ impl PreferencesDialog {
             .child(row(self, Toggle::RememberUst, " .ust", cx))
             .child(row(self, Toggle::RememberVsqx, " .vsqx", cx))
             .into_any_element();
-        vec![self.heading("prefs.advanced.rememberfiletypes", 10.0), file_types]
+        let prefs = preferences::get();
+        let autosave_enabled = prefs.autosave != "Off";
+        let ffmpeg = prefs.ffmpeg_path.clone();
+        drop(prefs);
+        let reset_ffmpeg = self.action_button("reset-ffmpeg", "button.reset", cx, |this, _, cx| {
+            this.change(cx, |prefs| prefs.ffmpeg_path = String::new());
+        });
+        let select_ffmpeg = self.action_button("select-ffmpeg", "button.select", cx, |this, _, cx| {
+            this.pick_file(cx, |prefs, path| prefs.ffmpeg_path = path);
+        });
+        let detect_ffmpeg = self.action_button("detect-ffmpeg", "prefs.paths.detect", cx, |this, _, cx| {
+            if let Some(path) = where_is(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }) {
+                this.change(cx, |prefs| prefs.ffmpeg_path = path.to_string_lossy().into_owned());
+            }
+        });
+        let mut rows = vec![
+            self.heading("prefs.advanced.rememberfiletypes", 10.0),
+            file_types,
+            self.heading("prefs.advanced.autosave.mode", 10.0),
+            self.combo_row(Combo::AutosaveMode, true, cx),
+        ];
+        if autosave_enabled {
+            rows.push(self.heading("prefs.advanced.autosave.interval", 10.0));
+            rows.push(self.combo_row(Combo::AutosaveInterval, true, cx));
+        }
+        rows.extend([
+            self.heading("prefs.advanced.ffmpegpath", 10.0),
+            div().py(px(4.0)).child(self.path_box(&ffmpeg, true, Self::page_width(window), window)).into_any_element(),
+            self.button_row(vec![reset_ffmpeg, select_ffmpeg, detect_ffmpeg]),
+        ]);
+        rows
     }
 
     fn page(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1234,7 +1676,7 @@ impl PreferencesDialog {
             5 => self.appearance_page(cx),
             6 => self.utau_page(window, cx),
             7 => self.diffsinger_page(cx),
-            _ => self.advanced_page(cx),
+            _ => self.advanced_page(window, cx),
         }
     }
 
@@ -1291,7 +1733,8 @@ impl PreferencesDialog {
                 }
             });
         });
-        let max_height = if combo == Combo::UiFontFamily { FONT_DROP_DOWN_MAX_HEIGHT } else { DROP_DOWN_MAX_HEIGHT };
+        let max_height =
+            if matches!(combo, Combo::UiFontFamily | Combo::NoteFontFamily) { FONT_DROP_DOWN_MAX_HEIGHT } else { DROP_DOWN_MAX_HEIGHT };
         let anchor = Bounds { origin: point(px(open.x), px(open.y - CONTROL_HEIGHT)), size: size(px(open.width), px(CONTROL_HEIGHT)) };
         let on_dismiss = drop_down::on_dismiss(cx, |this: &mut Self| this.open_combo = None);
         Some(drop_down::combo_list(window, anchor, items, selected, max_height, self.look, on_select, on_dismiss))
@@ -1426,8 +1869,29 @@ mod tests {
     }
 
     #[test]
-    fn right_click_resets_only_metronome_sliders() {
+    fn right_click_restores_the_metronome_and_number_slider_defaults() {
         assert_eq!(Fader::MetronomeVolume.default_on_right_click(), Some(60.0));
-        assert_eq!(Fader::PlayPosMarkerMargin.default_on_right_click(), None);
+        assert_eq!(Fader::PlayPosMarkerMargin.default_on_right_click(), Some(0.9));
+        assert_eq!(Fader::PlaybackUpdateRate.default_on_right_click(), None);
+    }
+
+    #[test]
+    fn note_opacity_is_shown_in_percent_and_stored_as_a_fraction() {
+        let mut prefs = SerializablePreferences::default();
+
+        Fader::NoteOpacity.set(&mut prefs, 40.0);
+
+        assert_eq!(prefs.note_opacity, 0.4);
+        assert_eq!(Fader::NoteOpacity.text(Fader::NoteOpacity.value(&prefs)), "40%");
+    }
+
+    #[test]
+    fn autosave_falls_back_to_the_first_mode_and_interval() {
+        let prefs = SerializablePreferences { autosave: "Unknown".into(), autosave_interval_sec: 7, ..Default::default() };
+
+        assert_eq!(Combo::AutosaveMode.selected(&prefs, &[]), Some(0));
+        assert_eq!(Combo::AutosaveInterval.selected(&prefs, &[]), Some(0));
+        assert_eq!(autosave_interval_text(15), "15 s");
+        assert_eq!(autosave_interval_text(300), "5 min");
     }
 }

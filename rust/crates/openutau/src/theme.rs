@@ -52,7 +52,7 @@ impl Palette {
             foreground_pointer_over: rgb(0x000000),
             foreground_pressed: rgb(0x202020),
             foreground_disabled: rgb(0x808080),
-            border: rgb(0xC4C4C4),
+            border: rgb(0x707070),
             border_pointer_over: rgb(0xB0B0B0),
             system_accent: rgb(0x4EA6EA),
             system_accent_light1: rgb(0x90CAF9),
@@ -77,6 +77,42 @@ impl Palette {
     }
 
     pub fn dark() -> Self {
+        Palette {
+            is_dark_mode: true,
+            background: rgb(0x303030),
+            background_pointer_over: rgb(0x505050),
+            background_pressed: rgb(0x707070),
+            background_disabled: rgb(0x404040),
+            foreground: rgb(0xE0E0E0),
+            foreground_pointer_over: rgb(0xFCFCFC),
+            foreground_pressed: rgb(0xFFFFFF),
+            foreground_disabled: rgb(0xA0A0A0),
+            border: rgb(0x707070),
+            border_pointer_over: rgb(0xB0B0B0),
+            system_accent: rgb(0x4EA6EA),
+            system_accent_light1: rgb(0x90CAF9),
+            system_accent_dark1: rgb(0x1E88E5),
+            neutral_accent: rgb(0x808080),
+            neutral_accent_pointer_over: rgb(0xA0A0A0),
+            accent1: rgb(0x4EA6EA),
+            accent2: rgb(0xFF679D),
+            accent3: rgb(0xE62E6E),
+            tick_line: rgb(0x707070),
+            bar_number: rgb(0xD0D0D0),
+            final_pitch: rgb(0xD0D0D0),
+            track_background_alt: rgb(0x404040),
+            warning: rgb(0x433519),
+            white_key: (rgb(0xCC2A63), rgb(0xFF347C)),
+            white_key_name: rgb(0xFFFFFF),
+            center_key: (rgb(0xCCA5B0), rgb(0xFFCEDC)),
+            center_key_name: rgb(0xFF347C),
+            black_key: (TRANSPARENT, TRANSPARENT),
+            black_key_name: rgb(0xFFFFFF),
+        }
+    }
+
+    /// DarkNewTheme.axaml, the original OpenUtau's dark palette.
+    pub fn dark_new() -> Self {
         Palette {
             is_dark_mode: true,
             background: rgb(0x26232C),
@@ -111,6 +147,159 @@ impl Palette {
         }
     }
 
+    /// The colors of a theme file in its key order, from `BackgroundColor` to `BlackKeyNameColor`.
+    /// A theme without `WarningColor` paints no warning, as at start-up before any theme set one.
+    fn from_hex(is_dark_mode: bool, c: [u32; 31], warning: Option<u32>) -> Self {
+        Palette {
+            is_dark_mode,
+            background: rgb(c[0]),
+            background_pointer_over: rgb(c[1]),
+            background_pressed: rgb(c[2]),
+            background_disabled: rgb(c[3]),
+            foreground: rgb(c[4]),
+            foreground_pointer_over: rgb(c[5]),
+            foreground_pressed: rgb(c[6]),
+            foreground_disabled: rgb(c[7]),
+            border: rgb(c[8]),
+            border_pointer_over: rgb(c[9]),
+            system_accent: rgb(c[10]),
+            system_accent_light1: rgb(c[11]),
+            system_accent_dark1: rgb(c[12]),
+            neutral_accent: rgb(c[13]),
+            neutral_accent_pointer_over: rgb(c[14]),
+            accent1: rgb(c[15]),
+            accent2: rgb(c[16]),
+            accent3: rgb(c[17]),
+            tick_line: rgb(c[18]),
+            bar_number: rgb(c[19]),
+            final_pitch: rgb(c[20]),
+            track_background_alt: rgb(c[21]),
+            warning: warning.map_or(TRANSPARENT, rgb),
+            white_key: (rgb(c[22]), rgb(c[23])),
+            white_key_name: rgb(c[24]),
+            center_key: (rgb(c[25]), rgb(c[26])),
+            center_key_name: rgb(c[27]),
+            black_key: (rgb(c[28]), rgb(c[29])),
+            black_key_name: rgb(c[30]),
+        }
+    }
+
+    /// GraphiteTheme.axaml.
+    pub fn graphite() -> Self {
+        Palette::from_hex(
+            true,
+            [
+                0x17191C, 0x25282D, 0x30343A, 0x202226, 0xF5F7FA, 0xFFFFFF, 0xD9DEE5, 0x858C96, 0x464C54, 0xAAB2BC,
+                0xD9DEE5, 0xFFFFFF, 0x8D96A1, 0x858C96, 0xC5CBD3, 0x4A535E, 0x71818D, 0x8FA8BC, 0x30353B, 0xF5F7FA,
+                0xB7D0DF, 0x202328, 0xF8FAFC, 0xDDE2E8, 0x15171A, 0xB9C1CB, 0x8C96A2, 0x15171A, 0x30353B, 0x17191C,
+                0xFFFFFF,
+            ],
+            None,
+        )
+    }
+
+    /// IceTheme.axaml.
+    pub fn ice() -> Self {
+        Palette::from_hex(
+            true,
+            [
+                0x10181D, 0x19272E, 0x243740, 0x172126, 0xEAF7FA, 0xFFFFFF, 0xC7E4EA, 0x78919A, 0x35515B, 0x8CC5D2,
+                0x8CC5D2, 0xD8F6FA, 0x397181, 0x6F8992, 0xB5D2D9, 0x245566, 0x3D91A8, 0x72B8C9, 0x263A42, 0xEAF7FA,
+                0x9BD3E1, 0x17242A, 0xF4FBFC, 0xD0E5E9, 0x102027, 0xAFC9CF, 0x7899A2, 0x102027, 0x29434C, 0x142329,
+                0xF4FBFC,
+            ],
+            None,
+        )
+    }
+
+    /// SilverTheme.axaml.
+    pub fn silver() -> Self {
+        Palette::from_hex(
+            false,
+            [
+                0xEEF0F2, 0xE1E5E8, 0xD3D9DE, 0xE6E8EA, 0x1D2227, 0x0C1115, 0x303840, 0x7B858D, 0xAEB7BF, 0x66727C,
+                0x596873, 0x8796A2, 0x35424C, 0x98A2AA, 0x68747D, 0x74828C, 0x26323B, 0xA9B8C1, 0xCBD1D5, 0x20272D,
+                0x4D7890, 0xE3E7EA, 0xFFFFFF, 0xE4E8EB, 0x1B2228, 0xC7CED3, 0xA8B2B9, 0x1B2228, 0x4C5861, 0x273139,
+                0xFFFFFF,
+            ],
+            None,
+        )
+    }
+
+    /// LightBreezeTheme.axaml.
+    pub fn light_breeze() -> Self {
+        Palette::from_hex(
+            false,
+            [
+                0xF6F8F5, 0xEEF3EB, 0xE1E8DD, 0xD4DBD0, 0x293026, 0x1F261D, 0x20271D, 0x7D8678, 0xC4CCC0, 0xA8B39F,
+                0x78AD35, 0xA7D76A, 0x5E8729, 0x9EA89A, 0x899682, 0x78AD35, 0xA7D76A, 0xDDE7D3, 0xD7DED3, 0x68715F,
+                0x7E8877, 0xEDF2EA, 0xF8FBF6, 0xF8FBF6, 0x5C6B52, 0xDCE7D4, 0xD1E0C8, 0x40632A, 0xA8BE95, 0x95AF7F,
+                0xFFFFFF,
+            ],
+            Some(0xFFF4CE),
+        )
+    }
+
+    /// NeapolitanTheme.axaml.
+    pub fn neapolitan() -> Self {
+        Palette::from_hex(
+            false,
+            [
+                0xFFF8F3, 0xFFF1E8, 0xF3E0D6, 0xE9DDD6, 0x5B463D, 0x4A372F, 0x3E2E27, 0xA89386, 0xD8BEB2, 0xC8A89A,
+                0xC98A7A, 0xDEAA9D, 0xA56C5F, 0xBFA79C, 0xA89084, 0xC98A7A, 0xE5B6AB, 0x8D6659, 0xE8D8CF, 0x9A7B6F,
+                0xC98F7E, 0xFDF0E6, 0xFFF7EE, 0xFFF7EE, 0x8F786D, 0xEFD3C4, 0xE8C4B5, 0x7F6256, 0xD5A7A4, 0xC88E90,
+                0xFFFDF9,
+            ],
+            Some(0xFFF4CE),
+        )
+    }
+
+    /// SynthVTheme.axaml.
+    pub fn synth_v() -> Self {
+        let palette = Palette::from_hex(
+            true,
+            [
+                0x262626, 0x262626, 0x3E3E3E, 0x2B2B2B, 0xB4B4B4, 0xDADADA, 0x535353, 0x7F7F7F, 0x3C3C3C, 0x606060,
+                0x78AD35, 0xB0E56D, 0x567D26, 0x909090, 0xB0B0B0, 0x78AD35, 0xB0E56D, 0xCFCFCF, 0x1D1D1D, 0xC8C8C8,
+                0x646464, 0x2E2E2E, 0x555555, 0x555555, 0xFFFFFF, 0xB4B4B4, 0xB4B4B4, 0xFFFFFF, 0x232323, 0x232323,
+                0xFFFFFF,
+            ],
+            None,
+        );
+        Palette { accent3: rgba(0xCFCFCFCC), ..palette }
+    }
+
+    /// TealTheme.axaml.
+    pub fn teal() -> Self {
+        Palette::from_hex(
+            true,
+            [
+                0x1E2326, 0x242B2F, 0x303A40, 0x262E33, 0xC1CAD0, 0xDEE6EB, 0x9EA9B1, 0x7A848C, 0x3A454D, 0x52606A,
+                0x5FAE8B, 0x88CCAE, 0x478167, 0x8C989F, 0xA4B0B8, 0x5FAE8B, 0x88CCAE, 0xC5D2DA, 0x171D21, 0xB2BEC6,
+                0x68737B, 0x2A3339, 0x4E5961, 0x4E5961, 0xF3F6F8, 0x90A4AF, 0x90A4AF, 0xFFFFFF, 0x1A1F22, 0x1A1F22,
+                0xFFFFFF,
+            ],
+            Some(0x433519),
+        )
+    }
+
+    /// The built-in theme a name picks in `App.SetTheme`, with the names earlier versions saved.
+    pub fn built_in(name: &str) -> Option<Self> {
+        Some(match name {
+            "Light" | "Daylight" => Palette::light(),
+            "Dark" => Palette::dark(),
+            "Dark_New" | "Midnight" => Palette::dark_new(),
+            "SynthV" => Palette::synth_v(),
+            "Neapolitan" => Palette::neapolitan(),
+            "Dark Teal" => Palette::teal(),
+            "Light Breeze" => Palette::light_breeze(),
+            "Graphite" => Palette::graphite(),
+            "Ice" => Palette::ice(),
+            "Silver" => Palette::silver(),
+            _ => return None,
+        })
+    }
+
     /// CustomTheme.axaml before a custom theme file is applied. It has no `WarningColor`, so the
     /// `WarningBrush` that binds it paints nothing.
     pub fn custom_defaults() -> Self {
@@ -123,12 +312,19 @@ impl Palette {
         if let Some(edited) = *EDITED_PALETTE.lock() {
             return edited;
         }
-        match name {
-            "Light" => Palette::light(),
-            "Dark" => Palette::dark(),
-            _ => crate::custom_theme::load(name).map_or_else(Palette::custom_defaults, |yaml| yaml.palette()),
-        }
+        Palette::built_in(name).unwrap_or_else(|| {
+            crate::custom_theme::load(name).map_or_else(Palette::custom_defaults, |yaml| yaml.palette())
+        })
     }
+}
+
+/// `ThemeManager.builtInThemes`, in the order the theme box lists them.
+pub const BUILT_IN_THEMES: [&str; 10] =
+    ["Light", "Dark", "Dark_New", "SynthV", "Light Breeze", "Neapolitan", "Dark Teal", "Graphite", "Ice", "Silver"];
+
+/// `ThemeManager.IsBuiltInTheme`.
+pub fn is_built_in_theme(name: &str) -> bool {
+    BUILT_IN_THEMES.contains(&name)
 }
 
 static EDITED_PALETTE: parking_lot::Mutex<Option<Palette>> = parking_lot::Mutex::new(None);
@@ -136,6 +332,16 @@ static EDITED_PALETTE: parking_lot::Mutex<Option<Palette>> = parking_lot::Mutex:
 /// The theme editor's colors, or `None` once it closes.
 pub fn set_edited_palette(palette: Option<Palette>) {
     *EDITED_PALETTE.lock() = palette;
+}
+
+/// `ButtonCornerRadius` of `App.SetUiCornerRadii`: buttons and toggle buttons.
+pub fn button_corner_radius() -> f32 {
+    openutau_core::util::preferences::get().button_corner_radius.clamp(0.0, 10.0) as f32
+}
+
+/// `UiCornerRadius` of `App.SetUiCornerRadii`: text boxes and combo boxes.
+pub fn ui_corner_radius() -> f32 {
+    openutau_core::util::preferences::get().ui_corner_radius.clamp(0.0, 10.0) as f32
 }
 
 pub fn with_opacity(color: Rgba, opacity: f32) -> Rgba {
@@ -250,7 +456,7 @@ const fn hex(value: u32) -> Rgba {
     }
 }
 
-pub static TRACK_COLORS: [TrackColor; 18] = [
+pub static TRACK_COLORS: [TrackColor; 29] = [
     track_color("Pink", 0xF06292, 0xEC407A, 0xF48FB1, 0xFAC7D8),
     track_color("Red", 0xEF5350, 0xE53935, 0xE57373, 0xF2B9B9),
     track_color("Orange", 0xFF8A65, 0xFF7043, 0xFFAB91, 0xFFD5C8),
@@ -269,6 +475,17 @@ pub static TRACK_COLORS: [TrackColor; 18] = [
     track_color("Light Blue2", 0x1976D2, 0x0D47A1, 0x2196F3, 0x90CBF9),
     track_color("Blue2", 0x3949AB, 0x283593, 0x5C6BC0, 0xAEB5E0),
     track_color("Purple2", 0x7B1FA2, 0x4A148C, 0xAB47BC, 0xD5A3DE),
+    track_color("Cyan", 0x26C6DA, 0x00ACC1, 0x80DEEA, 0xB2EBF2),
+    track_color("Teal", 0x26A69A, 0x00897B, 0x80CBC4, 0xB2DFDB),
+    track_color("Rose", 0xF06292, 0xC34278, 0xF8BBD0, 0xFCE4EC),
+    track_color("Amber", 0xFFC107, 0xE8950B, 0xFFD54F, 0xFFE082),
+    track_color("Mint", 0x80CBC4, 0x42A79D, 0xB2DFDB, 0xE0F2F1),
+    track_color("Indigo", 0x5C6BC0, 0x3643A6, 0x9FA8DA, 0xC5CAE9),
+    track_color("Deep Purple", 0x7E57C2, 0x5E35B1, 0xB39DDB, 0xD1C4E9),
+    track_color("Brown", 0x8D6E63, 0x6D4C41, 0xBCAAA4, 0xD7CCC8),
+    track_color("Blue Grey", 0x78909C, 0x546E7A, 0xB0BEC5, 0xCFD8DC),
+    track_color("Lime", 0x9CCC65, 0x7CB342, 0xC5E1A5, 0xDCEDC8),
+    track_color("Deep Orange", 0xFF7043, 0xF4511E, 0xFFAB91, 0xFFCCBC),
 ];
 
 /// `ThemeManager.GetTrackColor`: unknown names are Blue.

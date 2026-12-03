@@ -254,14 +254,20 @@ impl<'a> PartView<'a> {
         let supports_envelope = supports_envelope(self.project, part);
         let (ox, oy) = (area.x as f64, area.y as f64);
         let aliases = self.aliases(ticks.0, ticks.1, measure);
+        let rainbow = super::rainbow::enabled();
         for (index, (phoneme, alias)) in part.phonemes.iter().zip(aliases).enumerate() {
             if !self.visible(phoneme, ticks) {
                 continue;
             }
             let parent = phoneme.parent.and_then(|index| part.notes.get(index));
             let selected = parent.is_some_and(|note| selection.contains(&note.id));
-            let pen = self.color(if selected { theme.accent2 } else { theme.accent1 });
-            let brush = self.color(if selected { theme.accent2_semi } else { theme.accent1_semi });
+            let seed = phoneme.position as f64 * 0.002;
+            let (pen, brush) = if rainbow {
+                (super::rainbow::color(seed, 255), super::rainbow::color(seed, 110))
+            } else {
+                (if selected { theme.accent2 } else { theme.accent1 }, if selected { theme.accent2_semi } else { theme.accent1_semi })
+            };
+            let (pen, brush) = (self.color(pen), self.color(brush));
             let x = self.x(phoneme.position as f64).round() + 0.5;
             if !phoneme.error {
                 if supports_envelope {
@@ -273,9 +279,13 @@ impl<'a> PartView<'a> {
                 }
             }
 
-            let position_width = if phoneme.raw_position != phoneme.position { 3.0 } else { 1.0 };
+            let (position_width, position_color) = if rainbow {
+                (2.0, super::rainbow::color(seed, 255))
+            } else {
+                (if phoneme.raw_position != phoneme.position { 3.0 } else { 1.0 }, theme.accent2)
+            };
             let rect = Rect::new((ox + x - position_width / 2.0) as f32, (oy + ENVELOPE_TOP) as f32, position_width as f32, ENVELOPE_HEIGHT as f32);
-            layer.rect(rect, self.color(theme.accent2));
+            layer.rect(rect, self.color(position_color));
 
             let Some(alias) = alias else {
                 continue;
@@ -283,15 +293,17 @@ impl<'a> PartView<'a> {
             let text = self.alias_text(phoneme);
             let bold = phoneme.phoneme != phoneme.raw_phoneme;
             // `AccentPen1Thickness2` under the pointer, else `ErrorPen` or `NeutralAccentPenSemi`.
-            let (border, thickness) = if mouseover == Some(index) {
-                (theme.accent1, 2.0)
+            let (border, thickness, fill) = if rainbow && !phoneme.error {
+                (super::rainbow::color(seed, 255), 1.5, super::rainbow::color(seed, 100))
+            } else if mouseover == Some(index) {
+                (theme.accent1, 2.0, theme.background)
             } else if phoneme.error {
-                (gpui::rgb(0xFF0000), 1.0)
+                (gpui::rgb(0xFF0000), 1.0, theme.background)
             } else {
-                (theme.neutral_accent_semi, 1.0)
+                (theme.neutral_accent_semi, 1.0, theme.background)
             };
             let box_rect = Rect::new((ox + alias.x) as f32, (oy + alias.y + 1.5) as f32, alias.width as f32, alias.height as f32);
-            layer.bordered(box_rect, self.color(theme.background), 4.0, thickness, self.color(border));
+            layer.bordered(box_rect, self.color(fill), 4.0, thickness, self.color(border));
             let (text_x, text_y) = ((ox + alias.x + 2.0) as f32, (oy + alias.y) as f32);
             if bold {
                 layer.bold_text(text_x, text_y, text.to_string(), TEXT_SIZE, self.color(theme.foreground));

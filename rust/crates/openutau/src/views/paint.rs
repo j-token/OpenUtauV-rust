@@ -293,6 +293,8 @@ pub struct SceneInput<'a> {
     pub vm: &'a TracksViewModel,
     pub theme: &'a Theme,
     pub render_status_in_track_bar: bool,
+    pub use_track_color: bool,
+    pub track_color_opacity: f32,
     pub phrase_blocks: &'a PhraseBlocks,
     pub playback: &'a PlaybackState,
     pub area: TracksArea,
@@ -492,7 +494,13 @@ const CONTENT_ALPHA: u8 = 0xF8;
 fn part_control(layer: &mut Layer, input: &SceneInput, part: &UPart, rect: Rect) {
     let theme = input.theme;
     let selected = input.vm.is_part_selected(part.id());
-    let background = if selected { theme.accent2 } else { theme.accent1 };
+    // `GetBackgroundBrush`: the track's color with `UseTrackColor`, at `TrackColorOpacity`.
+    let track = input.doc.project().tracks.get(part.track_no()).filter(|_| input.use_track_color);
+    let background = match track.map(|track| crate::theme::track_color_by_name(&track.track_color)) {
+        Some(color) => if selected { color.accent_light } else { color.accent },
+        None => if selected { theme.accent2 } else { theme.accent1 },
+    };
+    let background = crate::theme::with_opacity(background, input.track_color_opacity);
     let body = Rect::new(rect.x + 1.0, rect.y, rect.w - 1.0, rect.h - 1.0);
     let has_notes = part.as_voice().is_some_and(|v| !v.notes.is_empty());
     if input.render_status_in_track_bar && has_notes {
