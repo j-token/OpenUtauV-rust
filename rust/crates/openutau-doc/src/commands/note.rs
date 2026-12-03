@@ -310,6 +310,49 @@ impl UCommand for ChangeNoteTuningCommand {
     }
 }
 
+pub struct DiffSingerRetakeCommand {
+    pub part_id: PartId,
+    pub note_ids: Vec<NoteId>,
+    new_retakes: Vec<i32>,
+    old_retakes: Vec<i32>,
+}
+
+impl DiffSingerRetakeCommand {
+    /// Panics when the counts differ, like the original's `ArgumentException`.
+    pub fn new(project: &UProject, part_id: PartId, note_ids: Vec<NoteId>, retakes: Vec<i32>) -> Self {
+        assert_eq!(note_ids.len(), retakes.len(), "Notes count and DiffSinger retake count do not match.");
+        let new_retakes = retakes.into_iter().map(|r| r.max(0)).collect();
+        let old_retakes = note_ids.iter().map(|&id| note_ref(project, part_id, id).map_or(0, |n| n.diff_singer_retake)).collect();
+        DiffSingerRetakeCommand { part_id, note_ids, new_retakes, old_retakes }
+    }
+
+    fn apply(project: &mut UProject, part_id: PartId, note_ids: &[NoteId], retakes: &[i32]) {
+        for (&id, &value) in note_ids.iter().zip(retakes) {
+            if let Some(note) = note_mut(project, part_id, id) {
+                note.diff_singer_retake = value;
+            }
+        }
+    }
+}
+
+impl UCommand for DiffSingerRetakeCommand {
+    fn execute(&mut self, project: &mut UProject) {
+        Self::apply(project, self.part_id, &self.note_ids, &self.new_retakes);
+    }
+    fn unexecute(&mut self, project: &mut UProject) {
+        Self::apply(project, self.part_id, &self.note_ids, &self.old_retakes);
+    }
+    fn validate_options(&self) -> ValidateOptions {
+        part_options(self.part_id)
+    }
+    fn part_id(&self) -> Option<PartId> {
+        Some(self.part_id)
+    }
+    fn description(&self) -> String {
+        "Regenerate DiffSinger phrase".into()
+    }
+}
+
 fn vibrato_options(part_id: PartId) -> ValidateOptions {
     ValidateOptions { skip_phonemizer: true, skip_phoneme: true, ..part_options(part_id) }
 }
@@ -361,6 +404,9 @@ pub enum VibratoField {
     Shift,
     Drift,
     VolumeLink,
+    Variation,
+    PitchVariation,
+    VariationFrequency,
 }
 
 impl VibratoField {
@@ -374,6 +420,9 @@ impl VibratoField {
             VibratoField::Shift => vibrato.shift(),
             VibratoField::Drift => vibrato.drift(),
             VibratoField::VolumeLink => vibrato.vol_link(),
+            VibratoField::Variation => vibrato.variation(),
+            VibratoField::PitchVariation => vibrato.pitch_variation(),
+            VibratoField::VariationFrequency => vibrato.variation_freq(),
         }
     }
 
@@ -387,6 +436,9 @@ impl VibratoField {
             VibratoField::Shift => vibrato.set_shift(value),
             VibratoField::Drift => vibrato.set_drift(value),
             VibratoField::VolumeLink => vibrato.set_vol_link(value),
+            VibratoField::Variation => vibrato.set_variation(value),
+            VibratoField::PitchVariation => vibrato.set_pitch_variation(value),
+            VibratoField::VariationFrequency => vibrato.set_variation_freq(value),
         }
     }
 
@@ -400,7 +452,48 @@ impl VibratoField {
             VibratoField::Shift => "Change vibrato shift",
             VibratoField::Drift => "Change vibrato drift",
             VibratoField::VolumeLink => "Change vibrato volume link",
+            VibratoField::Variation => "Change vibrato variation depth",
+            VibratoField::PitchVariation => "Change vibrato pitch variation depth",
+            VibratoField::VariationFrequency => "Change vibrato variation frequency",
         }
+    }
+}
+
+pub struct VibratoVariationSeedCommand {
+    pub part_id: PartId,
+    pub note_id: NoteId,
+    new_seed: i32,
+    old_seed: i32,
+}
+
+impl VibratoVariationSeedCommand {
+    pub fn new(project: &UProject, part_id: PartId, note_id: NoteId, seed: i32) -> Self {
+        let old_seed = note_ref(project, part_id, note_id).map_or(seed, |n| n.vibrato.variation_seed());
+        VibratoVariationSeedCommand { part_id, note_id, new_seed: seed, old_seed }
+    }
+
+    fn apply(&self, project: &mut UProject, seed: i32) {
+        if let Some(note) = note_mut(project, self.part_id, self.note_id) {
+            note.vibrato.set_variation_seed(seed);
+        }
+    }
+}
+
+impl UCommand for VibratoVariationSeedCommand {
+    fn execute(&mut self, project: &mut UProject) {
+        self.apply(project, self.new_seed);
+    }
+    fn unexecute(&mut self, project: &mut UProject) {
+        self.apply(project, self.old_seed);
+    }
+    fn validate_options(&self) -> ValidateOptions {
+        vibrato_options(self.part_id)
+    }
+    fn part_id(&self) -> Option<PartId> {
+        Some(self.part_id)
+    }
+    fn description(&self) -> String {
+        "Change vibrato variation seed".into()
     }
 }
 

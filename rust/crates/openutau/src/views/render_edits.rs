@@ -10,7 +10,7 @@ use openutau_core::ustx::{abbr, NoteId, PartId, PitchPoint, PitchPointShape, UCu
 use openutau_core::util::music_math;
 use openutau_diffsinger::retake::get_retake_frame_ranges;
 use openutau_doc::commands::{
-    MaskedCurveCommand, MergedSetCurveCommand, PasteCurveCommand, PitchPointCommand, SetNoteExpressionCommand, SetPitchPointsCommand,
+    DiffSingerRetakeCommand, MaskedCurveCommand, MergedSetCurveCommand, PasteCurveCommand, PitchPointCommand, SetNoteExpressionCommand, SetPitchPointsCommand,
     VibratoField, VibratoFieldCommand,
 };
 use openutau_doc::{DocManager, UCommand};
@@ -505,6 +505,37 @@ pub fn bake_pitch(doc: &mut DocManager, part_id: PartId, selected: &[NoteId], ph
     }
     let clear_mod_plus = SetNoteExpressionCommand::same(doc.project(), part_id, notes, abbr::MODP, None);
     doc.execute(Box::new(clear_mod_plus));
+    doc.end_undo_group();
+}
+
+/// `RegenerateDiffSingerPhrase.Run`: every note of the selected notes' phrases gets the next
+/// retake, after the phrases' cache files are deleted and `evict_part` drops the part's mix.
+pub fn regenerate_diffsinger_phrase(
+    doc: &mut DocManager,
+    part_id: PartId,
+    selected: &[NoteId],
+    phrases: &[Arc<RenderPhrase>],
+    evict_part: impl FnOnce(),
+) {
+    let Some(part) = doc.project().part(part_id).and_then(UPart::as_voice) else {
+        return;
+    };
+    // The original adds the part position twice, which only matches parts at tick 0.
+    let phrases = phrases_of_notes(part, selected, phrases);
+    if phrases.is_empty() {
+        return;
+    }
+    let starts: HashSet<i32> = phrases.iter().flat_map(|phrase| phrase.notes.iter().map(move |n| phrase.position + n.position)).collect();
+    let phrase_notes: Vec<(NoteId, i32)> =
+        part.notes.iter().filter(|note| starts.contains(&(part.position + note.position))).map(|note| (note.id, note.diff_singer_retake)).collect();
+    for phrase in &phrases {
+        phrase.delete_cache_files();
+    }
+    evict_part();
+    let (ids, retakes) = phrase_notes.into_iter().map(|(id, retake)| (id, retake.wrapping_add(1))).unzip();
+    doc.start_undo_group(Some(BATCH_NOTE), true);
+    let command = DiffSingerRetakeCommand::new(doc.project(), part_id, ids, retakes);
+    doc.execute(Box::new(command));
     doc.end_undo_group();
 }
 

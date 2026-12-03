@@ -36,6 +36,10 @@ pub enum MenuAction {
     SliderBatch(SliderBatch),
     /// `ReplaceLyrics`: the `LyricsReplaceDialog`.
     LyricsReplace,
+    /// `RegenerateDiffSingerPhrase`.
+    RegenerateDiffSinger,
+    /// `RerollPreservingLocks`.
+    RerollTakeLock,
     Undo,
     Redo,
     Cut,
@@ -112,6 +116,8 @@ pub enum PendingDialog {
 pub enum SliderBatch {
     RandomizeTuning,
     LengthenCrossfade,
+    /// `RandomizePitchDeviation`: a scale dialog, then a frequency one.
+    RandomPitchDeviation,
 }
 
 impl SliderBatch {
@@ -119,15 +125,18 @@ impl SliderBatch {
         match self {
             SliderBatch::RandomizeTuning => "pianoroll.menu.notes.randomizetuning",
             SliderBatch::LengthenCrossfade => "pianoroll.menu.notes.lengthencrossfade",
+            SliderBatch::RandomPitchDeviation => "Random Scale",
         }
     }
 
-    /// The `SliderDialog` arguments of `RandomizeTuning` and `LengthenCrossfade`.
+    /// The `SliderDialog` arguments of `RandomizeTuning`, `LengthenCrossfade` and the first
+    /// dialog of `RandomizePitchDeviation`.
     pub fn range(self) -> crate::views::dialogs::slider_dialog::SliderRange {
         use crate::views::dialogs::slider_dialog::SliderRange;
         match self {
             SliderBatch::RandomizeTuning => SliderRange { value: 20.0, min: 1.0, max: 100.0, tick: 1.0 },
             SliderBatch::LengthenCrossfade => SliderRange { value: 0.5, min: 0.0, max: 1.0, tick: 0.1 },
+            SliderBatch::RandomPitchDeviation => SliderRange { value: 1.0, min: 0.0, max: 2.0, tick: 0.01 },
         }
     }
 
@@ -135,6 +144,7 @@ impl SliderBatch {
         match self {
             SliderBatch::RandomizeTuning => Box::new(editing::RandomizeTuning::new(value as i32)),
             SliderBatch::LengthenCrossfade => Box::new(editing::LengthenCrossfade::new(value)),
+            SliderBatch::RandomPitchDeviation => Box::new(editing::RandomPitchDeviation::new(value as f32, 1.0)),
         }
     }
 
@@ -148,6 +158,28 @@ impl SliderBatch {
         cx: &mut gpui::App,
     ) {
         let look = main.read(cx).look();
+        if self == SliderBatch::RandomPitchDeviation {
+            if selected.is_empty() {
+                let (text, title) = (look.get("lyrics.selectnotes"), look.get("lyrics.caption"));
+                use crate::views::dialogs::message_box;
+                message_box::show(window, cx, look, text, title, message_box::MessageBoxButtons::Ok, None, Box::new(|_, _| {}));
+                return;
+            }
+            let main = main.downgrade();
+            let on_scale = Box::new(move |scale: f64, window: &mut gpui::Window, cx: &mut gpui::App| {
+                let on_frequency = Box::new(move |frequency: f64, _: &mut gpui::Window, cx: &mut gpui::App| {
+                    let edit = editing::RandomPitchDeviation::new(scale as f32, frequency as f32);
+                    let _ = main.update(cx, |main, cx| {
+                        main.edit_doc(|doc| edit.run(doc, part_id, &selected));
+                        cx.notify();
+                    });
+                });
+                let range = crate::views::dialogs::slider_dialog::SliderRange { value: 1.0, min: 0.1, max: 6.0, tick: 0.1 };
+                crate::views::dialogs::slider_dialog::open(window, cx, look, "Random Frequency", range, on_frequency);
+            });
+            crate::views::dialogs::slider_dialog::open(window, cx, look, self.title_key(), self.range(), on_scale);
+            return;
+        }
         let main = main.downgrade();
         let on_finish = Box::new(move |value: f64, _: &mut gpui::Window, cx: &mut gpui::App| {
             let edit = self.edit(value);
@@ -194,6 +226,8 @@ pub enum BatchKind {
     ResetVibratos,
     ClearTimings,
     ResetAliases,
+    BakePointsToPitd,
+    SimplifyPitchPoints,
 }
 
 impl BatchKind {
@@ -230,6 +264,8 @@ impl BatchKind {
             ResetVibratos => Box::new(editing::ResetVibratos),
             ClearTimings => Box::new(editing::ClearTimings),
             ResetAliases => Box::new(editing::ResetAliases),
+            BakePointsToPitd => Box::new(editing::BakePointsToPitd),
+            SimplifyPitchPoints => Box::new(editing::SimplifyPitchPoints),
         }
     }
 }
@@ -381,8 +417,16 @@ pub fn pitch_point_menu(strings: &Strings, note: &UNote, hit: &PitchPointHit) ->
     items
 }
 
+/// Which DiffSinger items the note menu shows: the regenerate item when the track's renderer is
+/// DiffSinger, and the re-roll one when the part is DiffSinger and takes are locked.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DiffSingerItems {
+    pub renderer: bool,
+    pub reroll: bool,
+}
+
 /// The note menu for the selection, `selected` notes long.
-pub fn note_menu(strings: &Strings, selected: usize, plugin_names: &[String]) -> Vec<ContextItem> {
+pub fn note_menu(strings: &Strings, selected: usize, plugin_names: &[String], diffsinger: DiffSingerItems) -> Vec<ContextItem> {
     let item = |key: &str, action: Option<MenuAction>| ContextItem::keyed(strings, key, action);
     let mut items = vec![
         item("context.note.copy", Some(MenuAction::NoteCopy)).gesture("Ctrl+C"),
@@ -392,8 +436,11 @@ pub fn note_menu(strings: &Strings, selected: usize, plugin_names: &[String]) ->
         items.push(item("context.note.merge", Some(MenuAction::NoteMerge)).gesture("Ctrl+U"));
     }
     let [notes, lyrics, resets] = batch_lists(strings);
+    items.push(item("context.note.pasteparameters", Some(MenuAction::Dialog(PendingDialog::PasteParams))).gesture("Alt+V"));
+    if diffsinger.renderer {
+        items.push(item("pianoroll.menu.notes.regeneratediffsinger", Some(MenuAction::RegenerateDiffSinger)).gesture("Ctrl+Shift+R"));
+    }
     items.extend([
-        item("context.note.pasteparameters", Some(MenuAction::Dialog(PendingDialog::PasteParams))).gesture("Alt+V"),
         item("pianoroll.menu.notes", None).children(notes),
         item("pianoroll.menu.lyrics", None).children(lyrics),
         item("pianoroll.menu.reset", None).children(resets),
@@ -404,6 +451,9 @@ pub fn note_menu(strings: &Strings, selected: usize, plugin_names: &[String]) ->
         item("pianoroll.menu.notedefaults", Some(MenuAction::Dialog(PendingDialog::NoteDefaults))),
         item("context.note.clearcache", None),
     ]);
+    if diffsinger.reroll {
+        items.push(item("context.note.reroll", Some(MenuAction::RerollTakeLock)));
+    }
     items
 }
 
@@ -539,9 +589,12 @@ fn batch_lists(strings: &Strings) -> [Vec<ContextItem>; 3] {
         item("pianoroll.menu.notes.commonnotepaste", Some(MenuAction::CommonnotePaste)),
         batch("pianoroll.menu.notes.fixoverlap", Some(FixOverlap)),
         render("pianoroll.menu.notes.bakepitch", RenderBatch::BakePitch),
+        batch("pianoroll.menu.notes.bakpointstopitd", Some(BakePointsToPitd)),
+        batch("pianoroll.menu.notes.simplifypitchpoints", Some(SimplifyPitchPoints)),
         batch("pianoroll.menu.notes.randomizetiming", Some(RandomizeTiming)),
         batch("pianoroll.menu.notes.randomizeoffset", Some(RandomizePhonemeOffset)),
         item("pianoroll.menu.notes.randomizetuning", Some(MenuAction::SliderBatch(SliderBatch::RandomizeTuning))),
+        item("pianoroll.menu.notes.randompitd", Some(MenuAction::SliderBatch(SliderBatch::RandomPitchDeviation))),
         item("pianoroll.menu.notes.lengthencrossfade", Some(MenuAction::SliderBatch(SliderBatch::LengthenCrossfade))),
     ];
     let lyrics = vec![
@@ -614,11 +667,24 @@ mod tests {
     fn merging_is_offered_only_for_more_than_one_note() {
         let strings = Strings::new("en-US");
 
-        let one = note_menu(&strings, 1, &[]);
-        let two = note_menu(&strings, 2, &[]);
+        let one = note_menu(&strings, 1, &[], DiffSingerItems::default());
+        let two = note_menu(&strings, 2, &[], DiffSingerItems::default());
 
         assert_eq!(two.len(), one.len() + 1);
         assert_eq!(two[2].action, Some(MenuAction::NoteMerge));
+    }
+
+    #[test]
+    fn diffsinger_items_follow_paste_parameters_and_clear_cache() {
+        let strings = Strings::new("en-US");
+
+        let items = note_menu(&strings, 1, &[], DiffSingerItems { renderer: true, reroll: true });
+
+        assert_eq!(items[3].action, Some(MenuAction::RegenerateDiffSinger));
+        assert_eq!(items[3].gesture.as_deref(), Some("Ctrl+Shift+R"));
+        assert_eq!(items.last().unwrap().action, Some(MenuAction::RerollTakeLock));
+        let plain = note_menu(&strings, 1, &[], DiffSingerItems::default());
+        assert_eq!(items.len(), plain.len() + 2);
     }
 
     #[test]
@@ -660,7 +726,7 @@ mod tests {
     fn the_note_context_plugin_menu_separator_keeps_the_item_height_and_the_batch_one_is_one_pixel() {
         let strings = Strings::new("en-US");
 
-        let context_menu = note_menu(&strings, 1, &[]);
+        let context_menu = note_menu(&strings, 1, &[], DiffSingerItems::default());
         let state = MenuBarState { can_undo: false, can_redo: false, undo_text: String::new(), redo_text: String::new(), plugin_names: Vec::new() };
         let batch_menu = menu_bar_items(&strings, 2, &state, &SerializablePreferences::default()).unwrap();
         let plugins_of = |items: &[ContextItem]| items.iter().find(|item| is_plugin_menu(&item.children)).unwrap().children.clone();

@@ -689,15 +689,14 @@ fn phonemizer_tag(track: &UTrack) -> String {
 }
 
 /// `RendererSettings.Renderer`, which only validation sets: none, an empty button, before it.
-/// Without a loaded singer the renderer is the sine fallback when `PlaySineWhenNoSinger` is on,
-/// and none otherwise.
+/// Without a loaded singer the renderer is always the sine fallback, which renders silence while
+/// `PlaySineWhenNoSinger` is off.
 fn renderer_label(track: &UTrack) -> String {
     if !track.render_settings_validated {
         return String::new();
     }
-    if !track.singer_loaded() {
-        let play_sine = openutau_core::util::preferences::get().play_sine_when_no_singer;
-        return if play_sine { "SINE".into() } else { String::new() };
+    if openutau_render::SineRenderer::is_fallback_active(track) {
+        return "SINE".into();
     }
     track.renderer_settings.renderer.clone().unwrap_or_else(|| "CLASSIC".into())
 }
@@ -763,6 +762,14 @@ mod tests {
         let track = UTrack::named("Track1");
 
         assert_eq!(renderer_label(&track), "");
+    }
+
+    #[test]
+    fn a_validated_track_without_a_singer_shows_the_sine_fallback() {
+        let mut track = UTrack::named("Track1");
+        track.render_settings_validated = true;
+
+        assert_eq!(renderer_label(&track), "SINE");
     }
 
     #[test]

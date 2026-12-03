@@ -88,6 +88,10 @@ pub struct VibratoPreset {
     pub vibrato_shift: f32,
     pub vibrato_drift: f32,
     pub vibrato_vol_link: f32,
+    pub vibrato_variation: f32,
+    pub vibrato_pitch_variation: f32,
+    pub vibrato_variation_freq: f32,
+    pub vibrato_variation_seed: i32,
 }
 
 impl Default for VibratoPreset {
@@ -109,7 +113,19 @@ impl VibratoPreset {
             vibrato_shift: shift,
             vibrato_drift: drift,
             vibrato_vol_link: vol_link,
+            vibrato_variation: 0.0,
+            vibrato_pitch_variation: 0.0,
+            vibrato_variation_freq: 1.0,
+            vibrato_variation_seed: 0,
         }
+    }
+
+    pub fn with_variation(mut self, variation: f32, pitch_variation: f32, variation_freq: f32, variation_seed: i32) -> Self {
+        self.vibrato_variation = variation;
+        self.vibrato_pitch_variation = pitch_variation;
+        self.vibrato_variation_freq = variation_freq;
+        self.vibrato_variation_seed = variation_seed;
+        self
     }
 }
 
@@ -135,7 +151,7 @@ impl Default for NotePresets {
             default_portamento: PortamentoPreset::new("Standard", 80, -40),
             portamento_presets: Vec::new(),
             default_pitch_shape: 0,
-            default_vibrato: VibratoPreset::new("Standard", 75.0, 175.0, 25.0, 10.0, 10.0, 0.0, 0.0, 0.0),
+            default_vibrato: VibratoPreset::default(),
             vibrato_presets: Vec::new(),
             auto_vibrato_toggle: false,
             auto_vibrato_note_duration: 481,

@@ -4,6 +4,7 @@ pub mod note_presets;
 pub mod path_manager;
 pub mod pre_render_hold;
 pub mod preferences;
+pub mod simplex_noise;
 pub mod time_axis;
 pub mod yaml_bool;
 

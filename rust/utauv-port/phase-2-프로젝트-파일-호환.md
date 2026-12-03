@@ -95,7 +95,9 @@ ustx.쓰기(프로젝트):
 
 완료: `xsyc`, required 표현식 22개, `UTickRange`·`preserved_ranges`, `diff_singer_retake`, 비브라토 변형 필드와 범위 보정, 새 노트의 `variation_seed`, 가수 종류 Neutrino·Coeiroink, 음성 색 옵션 생성, 자동 저장 `.tmp` 교체와 RecoveryPath 조건, 가져온 보컬 모드 판별을 UtauV `MainWindow.IsImportedVocalModeCurve` 규칙으로 변경. 모르는 키는 프로젝트·트랙·파트·노트·음소 오버라이드에서 `$unknown_keys`로 보존한다(serde flatten은 숫자처럼 보이는 문자열을 바꾸고 인라인 출력을 깨서 쓰지 않음). 트랙 `phonemizer` 값은 이미 C#과 같다.
 
-미룬 것: SimplexNoise와 비브라토 변형 렌더(P4), `UPhoneme.ValidateDuration` 재작성·ExtendEndingPhonemes(P5), `UVoicePart.FailPhraseSource`, `MarkSingerUsed`, 사인파 렌더러 폴백, USinger 런타임 멤버(팀, 립싱크 초상화, 지문, 버전 확인), Neutrino·Coeiroink 렌더러·가수 팩토리와 가수 종류 UI 목록(P7), `note_presets.rs` VibratoPreset의 변형 필드.
+SimplexNoise와 `VibratoPreset`의 변형 필드는 P4에서 넣었다. 비브라토 변형은 UtauV 렌더도 쓰지 않아 렌더는 그대로다.
+
+미룬 것: `UPhoneme.ValidateDuration` 재작성·ExtendEndingPhonemes(P5), `UVoicePart.FailPhraseSource`, `MarkSingerUsed`, 사인파 렌더러 폴백, USinger 런타임 멤버(팀, 립싱크 초상화, 지문, 버전 확인), Neutrino·Coeiroink 렌더러·가수 팩토리와 가수 종류 UI 목록(P7).
 
 샘플 .ustx가 부족하면 B-06([P1](phase-1-호환성-기반.md#막힌-점))을 따른다.
 

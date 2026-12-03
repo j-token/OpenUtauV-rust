@@ -212,6 +212,12 @@ fn applied_vibrato(preset: &VibratoPreset, name: &str) -> VibratoPreset {
         preset.vibrato_drift.clamp(-100.0, 100.0),
         preset.vibrato_vol_link.clamp(-100.0, 100.0),
     )
+    .with_variation(
+        preset.vibrato_variation.clamp(0.0, 4.0),
+        preset.vibrato_pitch_variation.clamp(0.0, 4.0),
+        preset.vibrato_variation_freq.clamp(0.1, 8.0),
+        preset.vibrato_variation_seed,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

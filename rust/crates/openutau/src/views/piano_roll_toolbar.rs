@@ -30,6 +30,8 @@ pub enum ToolbarButton {
     Waveform,
     Phoneme,
     Expressions,
+    /// `IsProtectBrush`, shown for DiffSinger parts.
+    TakeLock,
     PhonemizerTags,
     PlayTone,
     Snap,
@@ -64,6 +66,7 @@ impl ToolbarButton {
             ToolbarButton::Waveform => "pianoroll.toggle.waveform",
             ToolbarButton::Phoneme => "pianoroll.toggle.phoneme",
             ToolbarButton::Expressions => "pianoroll.toggle.expressions",
+            ToolbarButton::TakeLock => "pianoroll.tool.takelock",
             ToolbarButton::PhonemizerTags => "pianoroll.toggle.phonemizer",
             ToolbarButton::PlayTone => "pianoroll.toggle.tone",
             ToolbarButton::Snap => "pianoroll.toggle.snap",
@@ -82,7 +85,8 @@ pub struct ToolbarItem {
 
 /// `left` is where the toolbar `StackPanel` starts, after the menu and its 12 px column.
 /// The note properties toggle sits in row 0 of the side column with the panel shown, else row 1.
-pub fn toolbar_items(left: f32, note_params_column: Rect, show_note_params: bool) -> Vec<ToolbarItem> {
+/// The take lock toggle is there only for DiffSinger parts.
+pub fn toolbar_items(left: f32, note_params_column: Rect, show_note_params: bool, show_take_lock: bool) -> Vec<ToolbarItem> {
     use ToolbarButton::*;
     let mut items = Vec::new();
     let mut x = left;
@@ -97,8 +101,10 @@ pub fn toolbar_items(left: f32, note_params_column: Rect, show_note_params: bool
     }
     push(PitchOverwrite, BUTTON, &mut x);
     x += GROUP_GAP;
-    for button in [Vibrato, Pitch, FinalPitch, Waveform, Phoneme, Expressions, PhonemizerTags] {
-        push(button, BUTTON, &mut x);
+    for button in [Vibrato, Pitch, FinalPitch, Waveform, Phoneme, Expressions, TakeLock, PhonemizerTags] {
+        if button != TakeLock || show_take_lock {
+            push(button, BUTTON, &mut x);
+        }
     }
     x += GROUP_GAP;
     push(PlayTone, BUTTON, &mut x);
@@ -125,6 +131,7 @@ pub struct ToolbarState<'a> {
     pub is_snap_on: bool,
     pub snap_div_text: String,
     pub key_text: String,
+    pub is_protect_brush: bool,
 }
 
 impl ToolbarState<'_> {
@@ -140,6 +147,7 @@ impl ToolbarState<'_> {
             ToolbarButton::Waveform => prefs.show_waveform,
             ToolbarButton::Phoneme => prefs.show_phoneme,
             ToolbarButton::Expressions => prefs.show_expressions,
+            ToolbarButton::TakeLock => self.is_protect_brush,
             ToolbarButton::PhonemizerTags => prefs.show_phonemizer_tags,
             ToolbarButton::PlayTone => prefs.play_tone,
             ToolbarButton::Snap => self.is_snap_on,
@@ -171,6 +179,7 @@ impl ToolbarState<'_> {
             ToolbarButton::Waveform => &glyphs::WAVEFORM,
             ToolbarButton::Phoneme => &glyphs::PHONEME,
             ToolbarButton::Expressions => &glyphs::EXPRESSIONS,
+            ToolbarButton::TakeLock => &glyphs::TAKE_LOCK,
             ToolbarButton::PhonemizerTags => &glyphs::PHONEMIZER,
             ToolbarButton::PlayTone => &glyphs::TONE,
             ToolbarButton::Snap => &glyphs::SNAP,
@@ -254,7 +263,7 @@ pub fn toggle(button: ToolbarButton, prefs: &mut SerializablePreferences) {
         ToolbarButton::PhonemizerTags => prefs.show_phonemizer_tags = !prefs.show_phonemizer_tags,
         ToolbarButton::PlayTone => prefs.play_tone = !prefs.play_tone,
         ToolbarButton::NoteParams => prefs.show_note_params = !prefs.show_note_params,
-        ToolbarButton::Snap | ToolbarButton::SnapDiv | ToolbarButton::Key => {}
+        ToolbarButton::TakeLock | ToolbarButton::Snap | ToolbarButton::SnapDiv | ToolbarButton::Key => {}
     }
 }
 
@@ -264,7 +273,7 @@ mod tests {
 
     #[test]
     fn toolbar_groups_are_twelve_pixels_apart() {
-        let items = toolbar_items(311.0, Rect::new(776.0, 0.0, 24.0, 24.0), true);
+        let items = toolbar_items(311.0, Rect::new(776.0, 0.0, 24.0, 24.0), true, false);
 
         let x_of = |button| items.iter().find(|item| item.button == button).unwrap().rect.x;
         assert_eq!(x_of(ToolbarButton::Tool(0)), 343.0);
@@ -273,5 +282,15 @@ mod tests {
         assert_eq!(x_of(ToolbarButton::PlayTone), 727.0);
         assert_eq!(x_of(ToolbarButton::SnapDiv), 767.0);
         assert_eq!(x_of(ToolbarButton::NoteParams), 778.0);
+        assert!(items.iter().all(|item| item.button != ToolbarButton::TakeLock));
+    }
+
+    #[test]
+    fn the_take_lock_toggle_follows_expressions_for_diffsinger_parts() {
+        let items = toolbar_items(311.0, Rect::new(776.0, 0.0, 24.0, 24.0), true, true);
+
+        let x_of = |button| items.iter().find(|item| item.button == button).unwrap().rect.x;
+        assert_eq!(x_of(ToolbarButton::TakeLock), x_of(ToolbarButton::Expressions) + 20.0);
+        assert_eq!(x_of(ToolbarButton::PlayTone), 747.0);
     }
 }

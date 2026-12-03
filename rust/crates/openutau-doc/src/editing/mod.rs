@@ -2,11 +2,13 @@
 
 mod lyric_edits;
 mod note_edits;
+mod pitch_edits;
 mod reset_edits;
 pub mod split_lyrics;
 
 pub use lyric_edits::*;
 pub use note_edits::*;
+pub use pitch_edits::*;
 pub use reset_edits::*;
 
 use openutau_core::ustx::{NoteId, PartId, UNote, UVoicePart};

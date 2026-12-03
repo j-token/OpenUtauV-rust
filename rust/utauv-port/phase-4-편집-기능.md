@@ -96,3 +96,28 @@ AutoPitch는 C#이 1600줄이 넘으므로, 옮기기 전에 C# 코드를 읽고
 ## 종료 조건
 
 위 검증이 통과하고, 기능 목록의 모든 항목이 피아노 롤 메뉴에서 실행된다.
+
+## 진행 (2026-12-03)
+
+### 한 것
+
+- 비브라토 변형
+  - `util/simplex_noise.rs`: C# `SimplexNoise`와 .NET 시드 `Random`(`NextBytes`, `Next`)을 옮겼다. 시드 5개, 위치 6개의 값을 C#에서 뽑아 테스트한다.
+  - `UVibrato.Evaluate`·`EvaluateVolume`의 변형 식(위상 흔들림 0.33, 피치 흔들림 ×100, 깊이 정규화)을 옮겼다. 20개 위치의 피치·볼륨이 C#과 1e-5 안에서 같다.
+  - `VibratoPreset`의 변형 필드 4개, 기본 프리셋, 노트 속성 패널의 변형·피치 변형·주파수 슬라이더와 시드 상자, "New Seed" 버튼, 노트 기본값 대화상자 적용분을 넣었다.
+  - 렌더는 바꾸지 않았다. UtauV 렌더(`PhraseSource.cs`의 `VibratoSource`, 커밋 17bf25e7)는 변형 값을 쓰지 않는다. 변형은 피아노 롤 곡선에만 보인다.
+- 노트 일괄 편집 추가분: `RandomPitchDeviation`(크기·주파수 대화상자 두 개), `BakePointsToPITD`(되돌리기용 전용 명령), `SimplifyPitchPoints`(Douglas–Peucker, ε 2), 메뉴 순서는 UtauV를 따른다. `AddPhoneticHints`는 UtauV처럼 음소 결과에서 힌트를 만든다.
+- 프레이즈 다시 만들기: `DiffSingerRetakeCommand`, 노트 메뉴 항목(트랙 렌더러가 DiffSinger일 때), Ctrl+Shift+R. 프레이즈 캐시 삭제 → 믹스 비우기 → 노트 retake +1 순서다. C#은 프레이즈 비교에서 파트 위치를 두 번 더해 위치 0인 파트에서만 맞으므로, Rust는 `LoadRenderedPitch`와 같은 비교를 쓴다.
+- 다시 뽑기(`RerollPreservingLocks`): 노트 메뉴 마지막 항목(DiffSinger 파트이고 테이크 잠금이 켜졌을 때). `take_reroll::request` 후 파트 사전 렌더를 알린다.
+- 보존 구간 브러시: 툴바 잠금 토글(DiffSinger 파트에서만 보임), 왼쪽 드래그는 칠하고 오른쪽 드래그는 지운다. 놓을 때 `SetPreservedRangesCommand` 하나로 묶고, 바뀌는 것이 없으면 명령을 만들지 않는다. 보존 구간과 드래그 미리보기를 노트 아래에 그린다.
+- 트랙 헤더 렌더러 표시: 가수가 없거나 불러오지 못했으면 설정과 상관없이 `SINE`(C# `SineRenderer.IsFallbackActive`).
+
+### 미룬 것
+
+| 항목 | 이유 |
+|---|---|
+| 하모니 생성(HarmGenEdit 1377줄, 대화상자) | 조성 추정·화음 창·스타일 프로필·성부 배치까지 한 덩어리라 이번 작업 시간 안에 C# 테스트와 맞출 수 없었다 |
+| AutoPitch(1671줄)·AutoPitchLegacy, Ctrl+E·Ctrl+T, 초기화 메뉴의 AutoPitchUnload | 위 문서 규칙대로 단계별 의사코드를 먼저 써야 하는 크기라 이번에 하지 않았다 |
+| 가수 선택 대화상자, 팀 표시, 지문 교체 제안 | 위 두 항목 뒤 순서라 손대지 못했다 |
+| 여러 트랙 일괄 변경, `NumberSlider` 직접 입력 | 같은 이유 |
+| retake가 실제로 다른 결과를 내는 것 | C#은 `DiffSingerUtils.RetakeHash`를 분산 캐시 키에 넣는다. Rust `openutau-diffsinger`에는 아직 없어서, 지금은 캐시 파일 삭제와 믹스 비우기만 효과가 있다. 그 크레이트는 다른 작업 범위다 |

@@ -15,6 +15,7 @@ use openutau_core::util::note_presets::{NotePresets, PitchPointJson, PortamentoP
 use openutau_doc::commands::{
     ChangeNoteLyricCommand, ChangeNotePhonemizerCommand, ChangeNoteTuningCommand, MoveNoteCommand, PitchPointCommand,
     SetNoteExpressionCommand, SetPitchPointShapeCommand, SetPitchPointsCommand, VibratoField, VibratoFieldCommand,
+    VibratoVariationSeedCommand,
 };
 use openutau_doc::UCommand;
 
@@ -196,6 +197,8 @@ enum Row {
     Slider(SliderRow),
     Toggle { on: bool },
     CheckBox { label: &'static str, checked: bool },
+    /// `ColumnDefinitions="130,20,50,20,*"`: the seed text box and the New Seed button.
+    VariationSeed { value: i32 },
 }
 
 /// A label, a number text box and a fader slider.
@@ -260,6 +263,10 @@ pub struct NoteValues {
     pub vibrato_shift: f64,
     pub vibrato_drift: f64,
     pub vibrato_vol_link: f64,
+    pub vibrato_variation: f64,
+    pub vibrato_pitch_variation: f64,
+    pub vibrato_variation_freq: f64,
+    pub vibrato_variation_seed: i32,
     pub choices: PanelChoices,
     pub expressions: Vec<ExpValue>,
 }
@@ -286,6 +293,10 @@ impl NoteValues {
             vibrato_shift: vibrato.vibrato_shift as f64,
             vibrato_drift: vibrato.vibrato_drift as f64,
             vibrato_vol_link: vibrato.vibrato_vol_link as f64,
+            vibrato_variation: vibrato.vibrato_variation as f64,
+            vibrato_pitch_variation: vibrato.vibrato_pitch_variation as f64,
+            vibrato_variation_freq: vibrato.vibrato_variation_freq as f64,
+            vibrato_variation_seed: vibrato.vibrato_variation_seed,
             choices: PanelChoices::new(presets),
             expressions: Vec::new(),
         }
@@ -316,6 +327,10 @@ impl NoteValues {
             vibrato_shift: vibrato.shift() as f64,
             vibrato_drift: vibrato.drift() as f64,
             vibrato_vol_link: vibrato.vol_link() as f64,
+            vibrato_variation: vibrato.variation() as f64,
+            vibrato_pitch_variation: vibrato.pitch_variation() as f64,
+            vibrato_variation_freq: vibrato.variation_freq() as f64,
+            vibrato_variation_seed: vibrato.variation_seed(),
             ..defaults
         }
     }
@@ -339,6 +354,9 @@ impl NoteValues {
             SliderTag::Vibrato(VibratoField::Shift) => self.vibrato_shift,
             SliderTag::Vibrato(VibratoField::Drift) => self.vibrato_drift,
             SliderTag::Vibrato(VibratoField::VolumeLink) => self.vibrato_vol_link,
+            SliderTag::Vibrato(VibratoField::Variation) => self.vibrato_variation,
+            SliderTag::Vibrato(VibratoField::PitchVariation) => self.vibrato_pitch_variation,
+            SliderTag::Vibrato(VibratoField::VariationFrequency) => self.vibrato_variation_freq,
             SliderTag::AutoVibratoLength => self.choices.auto_vibrato_length,
             SliderTag::Exp(index) => match self.expressions.get(index).map(|exp| &exp.control) {
                 Some(ExpControl::Numerical { value, .. }) => *value,
@@ -353,6 +371,7 @@ impl NoteValues {
             TextField::Lyric => self.lyric.clone(),
             TextField::Tone => self.tone.clone(),
             TextField::Number(tag) => format_number(self.slider_value(tag)),
+            TextField::VariationSeed => self.vibrato_variation_seed.to_string(),
         }
     }
 }
@@ -659,6 +678,8 @@ impl SliderTag {
             SliderTag::Vibrato(VibratoField::Period) => (5.0, 500.0),
             SliderTag::Vibrato(VibratoField::Depth) => (5.0, 200.0),
             SliderTag::Vibrato(VibratoField::Drift | VibratoField::VolumeLink) => (-100.0, 100.0),
+            SliderTag::Vibrato(VibratoField::Variation | VibratoField::PitchVariation) => (0.0, 2.0),
+            SliderTag::Vibrato(VibratoField::VariationFrequency) => (0.1, 8.0),
             SliderTag::Vibrato(_) => (0.0, 100.0),
             SliderTag::AutoVibratoLength => (10.0, 1920.0),
             SliderTag::Exp(_) => (0.0, 0.0),
@@ -681,6 +702,9 @@ impl SliderTag {
             SliderTag::Vibrato(VibratoField::Shift) => vibrato.vibrato_shift,
             SliderTag::Vibrato(VibratoField::Drift) => vibrato.vibrato_drift,
             SliderTag::Vibrato(VibratoField::VolumeLink) => vibrato.vibrato_vol_link,
+            SliderTag::Vibrato(VibratoField::Variation) => vibrato.vibrato_variation,
+            SliderTag::Vibrato(VibratoField::PitchVariation) => vibrato.vibrato_pitch_variation,
+            SliderTag::Vibrato(VibratoField::VariationFrequency) => vibrato.vibrato_variation_freq,
             SliderTag::AutoVibratoLength => presets.auto_vibrato_note_duration as f32,
         };
         value as f64
@@ -691,7 +715,10 @@ impl SliderTag {
     /// boxes take any number.
     fn parse(self, text: &str, presets: &NotePresets) -> f64 {
         let text = text.trim();
-        let (min, max) = self.range();
+        let (min, max) = match self {
+            SliderTag::Vibrato(VibratoField::Variation | VibratoField::PitchVariation) => (0.0, 4.0),
+            _ => self.range(),
+        };
         let parsed = match self {
             SliderTag::Tuning => text.parse::<i32>().ok().map(f64::from).filter(|v| (min..=max).contains(v)),
             SliderTag::PortamentoLength | SliderTag::PortamentoStart => text.parse::<f32>().ok().map(f64::from),
@@ -708,6 +735,7 @@ pub enum TextField {
     Tone,
     /// The text box beside a slider.
     Number(SliderTag),
+    VariationSeed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -786,7 +814,11 @@ fn expanders(values: &NoteValues) -> Vec<Expander> {
         slider("notedefaults.vibrato.shift", vibrato(VibratoField::Shift), values.vibrato_shift),
         slider("notedefaults.vibrato.drift", vibrato(VibratoField::Drift), values.vibrato_drift),
         slider("notedefaults.vibrato.vollink", vibrato(VibratoField::VolumeLink), values.vibrato_vol_link),
+        slider("notedefaults.vibrato.variationdepth", vibrato(VibratoField::Variation), values.vibrato_variation),
+        slider("notedefaults.vibrato.pitchvariationdepth", vibrato(VibratoField::PitchVariation), values.vibrato_pitch_variation),
+        slider("notedefaults.vibrato.variationfreq", vibrato(VibratoField::VariationFrequency), values.vibrato_variation_freq),
     ];
+    let seed_top = 87.0 + NUMBER_ROW_HEIGHT * vibrato_rows.len() as f32;
     let vibrato_names = presets.vibrato_presets.iter().map(|p| p.name.clone()).collect();
     let mut vibrato_content = vec![
         (10.0, Row::Toggle { on: values.vibrato_enabled }),
@@ -794,9 +826,11 @@ fn expanders(values: &NoteValues) -> Vec<Expander> {
         (63.0, Row::SaveRemove(PresetKind::Vibrato)),
     ];
     vibrato_content.extend(vibrato_rows.into_iter().enumerate().map(|(i, row)| (87.0 + NUMBER_ROW_HEIGHT * i as f32, Row::Slider(row))));
-    vibrato_content.push((279.0, Row::CheckBox { label: "noteproperty.setlongnote", checked: choices.auto_vibrato_toggle }));
+    vibrato_content.push((seed_top, Row::VariationSeed { value: values.vibrato_variation_seed }));
+    let check_top = seed_top + NUMBER_ROW_HEIGHT;
+    vibrato_content.push((check_top, Row::CheckBox { label: "noteproperty.setlongnote", checked: choices.auto_vibrato_toggle }));
     vibrato_content.push((
-        302.0,
+        check_top + 23.0,
         Row::Slider(SliderRow {
             track_shift: 0.0,
             number_column: AUTO_VIBRATO_NUMBER_COLUMN,
@@ -850,7 +884,7 @@ fn expanders(values: &NoteValues) -> Vec<Expander> {
                 ),
             ],
         },
-        Expander { header: "notedefaults.vibrato", content_height: 328.0, rows: vibrato_content },
+        Expander { header: "notedefaults.vibrato", content_height: check_top + 49.0, rows: vibrato_content },
         expressions_expander(values),
     ]
 }
@@ -1007,6 +1041,7 @@ pub fn paint_note_properties(
             let label_top = text_top(row_top, CONTROL_HEIGHT);
             let (label, bold) = match row {
                 Row::TextBox { label, .. } | Row::Button { label, .. } | Row::CheckBox { label, .. } => (Some(strings.get(label).to_string()), false),
+                Row::VariationSeed { .. } => (Some(strings.get("notedefaults.vibrato.variationseed").to_string()), false),
                 Row::ComboBox { label, bold, .. } | Row::Slider(SliderRow { label, bold, .. }) => (Some(label.resolve(strings)), *bold),
                 Row::SaveRemove(_) | Row::Toggle { .. } => (None, false),
             };
@@ -1079,6 +1114,19 @@ pub fn paint_note_properties(
                     let text_color = if selected { theme.foreground } else { colors.toggle };
                     let text = strings.get(if *on { "button.on" } else { "button.off" });
                     content.text(text_x, label_top, text, FONT_SIZE, text_color);
+                }
+                Row::VariationSeed { value } => {
+                    let field = geometry.number_box(NUMBER_COLUMN);
+                    if editing(TextField::VariationSeed).is_some() {
+                        focused = Some(field);
+                    } else {
+                        text_box(&mut content, &mut texts, viewport, field, &value.to_string(), &colors, label_top);
+                    }
+                    let button = geometry.slider_track(NUMBER_COLUMN, 0.0);
+                    content.rect(button, colors.button_fill);
+                    let text = strings.get("notedefaults.vibrato.newvariationseed");
+                    let text_x = button.x + ((button.w - measure(text, FONT_SIZE)) / 2.0).round();
+                    content.text(text_x, label_top, text, FONT_SIZE, colors.text);
                 }
                 Row::CheckBox { checked, .. } => {
                     let check = geometry.check_box();
@@ -1200,6 +1248,7 @@ fn text_field_rect(area: Rect, values: &NoteValues, view: &PanelView, field: Tex
         let rect = match row {
             Row::TextBox { field: f, .. } if *f == field => geometry.filled(),
             Row::Slider(row) if TextField::Number(row.tag) == field => geometry.number_box(row.number_column),
+            Row::VariationSeed { .. } if field == TextField::VariationSeed => geometry.number_box(NUMBER_COLUMN),
             _ => return,
         };
         found = Some(rect);
@@ -1287,6 +1336,7 @@ pub enum PanelHit {
     Remove(PresetKind),
     VibratoToggle,
     AutoVibratoCheck,
+    NewVariationSeed,
 }
 
 pub fn hit_test(area: Rect, values: &NoteValues, view: &PanelView, x: f32, y: f32, measure: &dyn Fn(&str, f32) -> f32) -> Option<PanelHit> {
@@ -1343,6 +1393,14 @@ pub fn hit_test(area: Rect, values: &NoteValues, view: &PanelView, x: f32, y: f3
             }
             Row::Toggle { .. } => geometry.toggle_switch().contains(x, y).then_some(PanelHit::VibratoToggle),
             Row::CheckBox { .. } => geometry.check_box().contains(x, y).then_some(PanelHit::AutoVibratoCheck),
+            Row::VariationSeed { .. } => {
+                let field = geometry.number_box(NUMBER_COLUMN);
+                if field.contains(x, y) {
+                    Some(PanelHit::Text { field: TextField::VariationSeed, rect: field, enabled: true })
+                } else {
+                    geometry.slider_track(NUMBER_COLUMN, 0.0).contains(x, y).then_some(PanelHit::NewVariationSeed)
+                }
+            }
         };
     });
     hit
@@ -1566,7 +1624,23 @@ pub fn text_commands(
             let value = tag.parse(text, presets);
             slider_commands(project, part, selection, tag, value, presets, values.auto_vibrato_min_length())
         }
+        TextField::VariationSeed => {
+            let seed = text.trim().parse::<i32>().unwrap_or(presets.default_vibrato.vibrato_variation_seed);
+            seed_commands(project, part, selection, seed)
+        }
     }
+}
+
+fn seed_commands(project: &UProject, part: &UVoicePart, selection: &[&UNote], seed: i32) -> Vec<Box<dyn UCommand>> {
+    selection
+        .iter()
+        .map(|note| Box::new(VibratoVariationSeedCommand::new(project, part.id, note.id, seed)) as Box<dyn UCommand>)
+        .collect()
+}
+
+/// `OnNewVariationSeed`: a new random seed for the first selected note.
+pub fn new_variation_seed_commands(project: &UProject, part: &UVoicePart, selection: &[&UNote], seed: i32) -> Vec<Box<dyn UCommand>> {
+    seed_commands(project, part, &selection[..selection.len().min(1)], seed)
 }
 
 /// `SetNoteParams("Tone")`: "+2" or "-1" moves the notes by semitones, a tone name like "C4"
@@ -1650,14 +1724,18 @@ pub fn combo_commands(
                 (VibratoField::Drift, preset.vibrato_drift, (-100.0, 100.0)),
                 // The original clamps the volume link to 0..100 here.
                 (VibratoField::VolumeLink, preset.vibrato_vol_link, (0.0, 100.0)),
+                (VibratoField::Variation, preset.vibrato_variation, (0.0, 2.0)),
+                (VibratoField::PitchVariation, preset.vibrato_pitch_variation, (0.0, 2.0)),
+                (VibratoField::VariationFrequency, preset.vibrato_variation_freq, (0.1, 8.0)),
             ];
             let auto_vibrato = values.auto_vibrato_min_length();
-            let commands = fields
+            let mut commands: Vec<Box<dyn UCommand>> = fields
                 .into_iter()
                 .flat_map(|(field, value, (min, max))| {
                     slider_commands(project, part, selection, SliderTag::Vibrato(field), value.clamp(min, max) as f64, presets, auto_vibrato)
                 })
                 .collect();
+            commands.extend(seed_commands(project, part, selection, preset.vibrato_variation_seed));
             Some(("command.vibrato.edit", commands))
         }
         ComboKind::PitchShape => {
@@ -1692,6 +1770,12 @@ pub fn vibrato_preset_to_save(name: &str, values: &NoteValues) -> openutau_core:
         values.vibrato_shift as f32,
         values.vibrato_drift as f32,
         values.vibrato_vol_link as f32,
+    )
+    .with_variation(
+        values.vibrato_variation as f32,
+        values.vibrato_pitch_variation as f32,
+        values.vibrato_variation_freq as f32,
+        values.vibrato_variation_seed,
     )
 }
 
@@ -1804,7 +1888,7 @@ mod tests {
 
         view.scroll_by(AREA, &values(), 10_000.0);
 
-        assert_eq!(view.scroll, 134.0 + 162.0 + 360.0 + 32.0 + 3.0 * EXPANDER_GAP - 571.0);
+        assert_eq!(view.scroll, 134.0 + 162.0 + 456.0 + 32.0 + 3.0 * EXPANDER_GAP - 571.0);
     }
 
     #[test]

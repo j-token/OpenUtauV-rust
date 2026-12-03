@@ -1,6 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{UExpression, UPhonemeOverride};
+use crate::util::simplex_noise::SimplexNoise;
 use crate::util::{music_math, TimeAxis};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -123,10 +124,11 @@ impl Default for UVibrato {
             shift: preset.vibrato_shift,
             drift: preset.vibrato_drift,
             vol_link: preset.vibrato_vol_link,
-            variation: 0.0,
-            pitch_variation: 0.0,
-            variation_freq: 1.0,
-            variation_seed: 0,
+            variation: preset.vibrato_variation,
+            // The original initializes this from VibratoVariation too.
+            pitch_variation: preset.vibrato_variation,
+            variation_freq: preset.vibrato_variation_freq,
+            variation_seed: preset.vibrato_variation_seed,
         }
     }
 }
@@ -282,8 +284,21 @@ impl UVibrato {
         let n_in_pos = n_start + n_in;
         let n_out = self.length / 100.0 * self.fade_out / 100.0;
         let n_out_pos = 1.0 - n_out;
-        let t = (n_pos - n_start) / n_period + self.shift / 100.0;
-        let mut y = (2.0 * std::f64::consts::PI * t as f64).sin() as f32 * self.depth + (self.depth / 100.0 * self.drift);
+        let mut t = (n_pos - n_start) / n_period + self.shift / 100.0;
+        let mut y;
+        if self.variation > 0.0 || self.pitch_variation > 0.0 {
+            let variation_phase_shift = SimplexNoise::new(self.variation_seed).generate(t * self.variation_freq) * 0.33;
+            let pitch_noise = SimplexNoise::new(self.variation_seed.wrapping_add(1)).generate(t * self.variation_freq)
+                * 100.0
+                * self.pitch_variation;
+            t += variation_phase_shift * self.variation;
+            let normalized_depth = 200.0 * ((self.depth - 5.0) / (200.0 - 5.0));
+            y = (2.0 * std::f64::consts::PI * t as f64).sin() as f32 * self.depth
+                + (self.depth / 100.0 * self.drift)
+                + (normalized_depth / 100.0 * pitch_noise);
+        } else {
+            y = (2.0 * std::f64::consts::PI * t as f64).sin() as f32 * self.depth + (self.depth / 100.0 * self.drift);
+        }
         if n_pos < n_start {
             y = 0.0;
         } else if n_pos < n_in_pos {
@@ -309,7 +324,10 @@ impl UVibrato {
             }
             vol_link = -vol_link;
         }
-        let t = (n_pos - n_start) / n_period + shift / 100.0;
+        let mut t = (n_pos - n_start) / n_period + shift / 100.0;
+        if self.variation > 0.0 {
+            t += SimplexNoise::new(self.variation_seed).generate(t * self.variation_freq) * 0.33 * self.variation;
+        }
         let mut reduction = (-((2.0 * std::f64::consts::PI * t as f64).sin() as f32) / 2.0 + 0.3) * vol_link / 100.0;
         if n_pos < n_start {
             reduction = 0.0;
@@ -510,5 +528,48 @@ impl std::fmt::Display for UNote {
             write!(f, " Error")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn varied_vibrato() -> UVibrato {
+        let mut v = UVibrato::default();
+        v.set_length(80.0);
+        v.set_depth(40.0);
+        v.set_in(10.0);
+        v.set_out(20.0);
+        v.set_shift(15.0);
+        v.set_drift(5.0);
+        v.set_vol_link(-30.0);
+        v.set_variation(1.5);
+        v.set_pitch_variation(0.7);
+        v.set_variation_freq(2.5);
+        v.set_variation_seed(987);
+        v
+    }
+
+    // Expected values come from UVibrato.Evaluate/EvaluateVolume in C# with the same inputs.
+    #[test]
+    fn varied_vibrato_matches_csharp_samples() {
+        let v = varied_vibrato();
+        let note = UNote { tone: 0, ..Default::default() };
+        let pitch: [f32; 20] = [
+            0.0, 0.0, 0.0, 0.0, -0.052562524, -0.23448919, 0.20880944, 0.046686962, 0.38041362, -0.29272988, -0.508594,
+            0.3747458, 0.13990737, -0.06035883, -0.3707531, 0.36036316, -0.12890257, 0.038379744, -0.03560288, 0.0,
+        ];
+        let volume: [f32; 20] = [
+            1.0, 1.0, 1.0, 1.0, 0.97440183, 0.98113424, 0.8688077, 1.0454279, 0.8082823, 0.76701856, 1.0454694,
+            0.98041445, 0.77526134, 0.806665, 0.96787095, 0.81434894, 0.8397357, 0.8808947, 0.92722636, 1.0,
+        ];
+        for k in 0..20 {
+            let n_pos = k as f32 / 19.0;
+            let (_, tone) = v.evaluate(n_pos, 0.1, &note);
+            assert!((tone - pitch[k]).abs() < 1e-5, "pitch {k}: {tone} vs {}", pitch[k]);
+            let vol = v.evaluate_volume(n_pos, 0.1);
+            assert!((vol - volume[k]).abs() < 1e-5, "volume {k}: {vol} vs {}", volume[k]);
+        }
     }
 }

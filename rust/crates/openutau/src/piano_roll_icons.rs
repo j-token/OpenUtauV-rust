@@ -101,6 +101,10 @@ pub const PHONEMIZER: Glyph = Glyph {
     name: "pr-phonemizer",
     body: r##"<path transform="matrix(0.6 0 0 0.6 1.6 1.6)" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/>"##,
 };
+pub const TAKE_LOCK: Glyph = Glyph {
+    name: "pr-take-lock",
+    body: r##"<path fill="none" stroke="#000" stroke-width="1" d="M 4 8 L 14 8 L 14 14 L 4 14 Z M 6 8 L 6 5 Q 6 2.5 9 2.5 Q 12 2.5 12 5 L 12 8"/>"##,
+};
 pub const TONE: Glyph = Glyph {
     name: "pr-tone",
     body: r##"<path transform="matrix(0.6 0 0 0.6 1.6 1.6)" d="M21,3V15.5A3.5,3.5 0 0,1 17.5,19A3.5,3.5 0 0,1 14,15.5A3.5,3.5 0 0,1 17.5,12C18.04,12 18.55,12.12 19,12.34V6.47L9,8.6V17.5A3.5,3.5 0 0,1 5.5,21A3.5,3.5 0 0,1 2,17.5A3.5,3.5 0 0,1 5.5,14C6.04,14 6.55,14.12 7,14.34V6L21,3Z"/>"##,
@@ -142,7 +146,7 @@ pub const ALL: &[&Glyph] = &[
     &CURSOR, &PEN, &PEN_PLUS, &ERASER, &KNIFE, &PITCH_POINT,
     &DRAW_PITCH, &PITCH_LINE, &PITCH_S_CURVE, &PITCH_SINE_WAVE, &PITCH_SMOOTHEN, &VERTICAL_STRETCH,
     &HORIZONTAL_STRETCH, &VERTICAL_SHIFT, &HORIZONTAL_SHIFT, &PITCH_OVERWRITE, &VIBRATO, &PITCH,
-    &FINAL_PITCH, &WAVEFORM, &PHONEME, &EXPRESSIONS, &PHONEMIZER, &TONE,
+    &FINAL_PITCH, &WAVEFORM, &PHONEME, &EXPRESSIONS, &TAKE_LOCK, &PHONEMIZER, &TONE,
     &SNAP, &NOTE_PARAMS, &EXP_SETTINGS, &SEARCH_PREV, &SEARCH_NEXT, &SEARCH_ALL, &SEARCH_CLOSE,
 ];
 

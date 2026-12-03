@@ -1,11 +1,10 @@
 use std::collections::VecDeque;
 
-use openutau_core::api::Note;
 use openutau_core::ustx::{abbr, NoteId, PartId};
 
 use super::{note_of, part_of, target_notes, BatchEdit};
-use crate::commands::{AddNoteCommand, ChangeNoteLyricCommand, ResizeNoteCommand, SetNoteExpressionCommand};
-use crate::phonemizer_runner::{split_phonetic_hint, to_phonemizer_note};
+use crate::commands::{ChangeNoteLyricCommand, SetNoteExpressionCommand};
+use crate::phonemizer_runner::split_phonetic_hint;
 use crate::DocManager;
 
 const BATCH_LYRIC: &str = "command.batch.lyric";
@@ -213,61 +212,9 @@ impl BatchEdit for MoveSuffixToVoiceColor {
     }
 }
 
-/// Appends the phonemes of each note as a phonetic hint. With `g2p_symbols` (the track phonemizer's
-/// `IG2pSymbols.GetSymbols`) the hint is the symbols; otherwise notes are split at each phoneme
-/// and get the phonemizer's alias as lyric.
+/// Appends the phonemes the phonemizer gave each note as its phonetic hint.
 #[derive(Default)]
-pub struct AddPhoneticHints {
-    pub g2p_symbols: Option<Box<dyn Fn(&Note) -> Vec<String>>>,
-}
-
-impl AddPhoneticHints {
-    fn split_at_phonemes(doc: &mut DocManager, part_id: PartId, note_id: NoteId) {
-        let Some(part) = part_of(doc, part_id) else {
-            return;
-        };
-        let Some(note) = part.notes.iter().find(|n| n.id == note_id) else {
-            return;
-        };
-        let mut phonemes: Vec<(i32, String)> = part
-            .phonemes
-            .iter()
-            .filter(|p| note.phoneme_indexes.contains(&p.index) && p.position >= note.position && p.position < note.end())
-            .map(|p| (p.position, p.raw_phoneme.clone()))
-            .collect();
-        phonemes.sort_by_key(|&(position, _)| position);
-        let Some((_, last_phoneme)) = phonemes.last().cloned() else {
-            return;
-        };
-
-        let mut current = note_id;
-        for i in 1..phonemes.len() {
-            let split_pos = phonemes[i].0;
-            let Some(cur) = note_of(doc, part_id, current) else {
-                return;
-            };
-            let (tone, end) = (cur.tone, cur.end());
-            let mut expressions = cur.phoneme_expressions.clone();
-            expressions.sort_by_key(|e| e.index);
-            let new_note = doc.project().create_note_at(tone, split_pos, end - split_pos);
-            let new_id = new_note.id;
-            let command = AddNoteCommand::new(doc.project(), part_id, vec![new_note]);
-            doc.execute(Box::new(command));
-            for exp in expressions {
-                let command = SetNoteExpressionCommand::new(doc.project(), part_id, new_id, &exp.abbr, vec![Some(exp.value)]);
-                doc.execute(Box::new(command));
-            }
-            let command = ResizeNoteCommand::new(doc.project(), part_id, vec![current], split_pos - end);
-            doc.execute(Box::new(command));
-            let command = ChangeNoteLyricCommand::single(doc.project(), part_id, current, phonemes[i - 1].1.clone());
-            doc.execute(Box::new(command));
-            current = new_id;
-        }
-        let lyric = note_of(doc, part_id, note_id).map(|n| n.lyric.clone()).unwrap_or_default();
-        let command = ChangeNoteLyricCommand::single(doc.project(), part_id, current, format!("{lyric} [{last_phoneme}]"));
-        doc.execute(Box::new(command));
-    }
-}
+pub struct AddPhoneticHints;
 
 impl BatchEdit for AddPhoneticHints {
     fn name(&self) -> &str {
@@ -278,32 +225,31 @@ impl BatchEdit for AddPhoneticHints {
         if notes.is_empty() {
             return;
         }
+        if !part_of(doc, part_id).is_some_and(|p| p.phonemes_up_to_date()) {
+            return;
+        }
         doc.start_undo_group(Some(BATCH_LYRIC), true);
         for id in notes {
-            let Some(note) = note_of(doc, part_id, id) else {
+            let Some(part) = part_of(doc, part_id) else {
+                break;
+            };
+            let Some(index) = part.notes.iter().position(|n| n.id == id) else {
                 continue;
             };
+            let note = &part.notes[index];
             if split_phonetic_hint(&note.lyric).1.is_some() || note.lyric.starts_with('+') {
                 continue;
             }
-            match &self.g2p_symbols {
-                Some(symbols) => {
-                    let project = doc.project();
-                    let Some((track, position)) =
-                        part_of(doc, part_id).and_then(|p| project.tracks.get(p.track_no).map(|t| (t, p.position)))
-                    else {
-                        continue;
-                    };
-                    let phonemes = symbols(&to_phonemizer_note(note, track, position));
-                    let mut lyric = format!("{} [{}]", note.lyric, phonemes.join(" "));
-                    if lyric == "[]" {
-                        lyric = note.lyric.clone();
-                    }
-                    let command = ChangeNoteLyricCommand::single(doc.project(), part_id, id, lyric);
-                    doc.execute(Box::new(command));
-                }
-                None => Self::split_at_phonemes(doc, part_id, id),
+            let mut phonemes: Vec<_> = part.phonemes.iter().filter(|p| p.parent == Some(index)).collect();
+            phonemes.sort_by_key(|p| p.position);
+            let phonemes: Vec<&str> =
+                phonemes.iter().map(|p| p.raw_phoneme.as_str()).filter(|p| !p.trim().is_empty()).collect();
+            if phonemes.is_empty() {
+                continue;
             }
+            let lyric = format!("{} [{}]", note.lyric, phonemes.join(" "));
+            let command = ChangeNoteLyricCommand::single(doc.project(), part_id, id, lyric);
+            doc.execute(Box::new(command));
         }
         doc.end_undo_group();
     }

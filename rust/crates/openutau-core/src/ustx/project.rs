@@ -71,7 +71,7 @@ pub fn validate_render_settings(track: &mut UTrack) {
 }
 
 /// A value in `[0, i32::MAX)`, like `Random.Shared.Next()`.
-fn random_non_negative_i32() -> i32 {
+pub fn random_non_negative_i32() -> i32 {
     use std::hash::BuildHasher;
     let bits = std::collections::hash_map::RandomState::new().hash_one(());
     (bits % i32::MAX as u64) as i32

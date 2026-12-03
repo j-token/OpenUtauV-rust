@@ -13,12 +13,12 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, ScrollDelta, ScrollWheelEvent, WeakEntity, Window,
 };
 use openutau_core::ustx::{
-    CurveSelection, NoteId, PartId, PitchPoint, UExpressionDescriptor, UExpressionType, UNote, UPart, UProject, UVoicePart,
+    CurveSelection, NoteId, PartId, PitchPoint, UExpressionDescriptor, UExpressionType, UNote, UPart, UProject, UTickRange, UVoicePart,
 };
 use openutau_core::util::{music_math, note_presets, preferences};
 use openutau_doc::commands::{
     AddNoteCommand, ChangeNoteLyricCommand, ChangePhonemeAliasCommand, KeyCommand, MoveNoteCommand, PasteCurveCommand, PhonemeDelta, PitchPointCommand, RemoveNoteCommand,
-    ResizeNoteCommand,
+    ResizeNoteCommand, SetPreservedRangesCommand,
     VibratoField, VibratoFieldCommand,
 };
 use openutau_doc::UCommand;
@@ -499,6 +499,9 @@ pub struct PianoRoll {
     /// The toolbar button under the pointer and its `ToolTip`.
     toolbar_tip: Option<(ToolbarButton, ToolTipState)>,
     toolbar_tip_timer: Option<gpui::Task<()>>,
+    /// `IsProtectBrush`; it counts only while the part is DiffSinger, as the original turns it
+    /// off when the part stops being one.
+    protect_brush: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -571,6 +574,8 @@ enum Drag {
     /// Points are relative to the phoneme band.
     Phoneme(phoneme_edit::PhonemeEdit),
     PhonemeReset,
+    /// `ProtectRangeEditState`: part ticks, clamped to the part.
+    Protect { erase: bool, start: i32, current: i32 },
 }
 
 impl Drag {
@@ -578,7 +583,8 @@ impl Drag {
     fn press_cursor(&self) -> Option<CursorStyle> {
         match self {
             Drag::Pan { .. } => Some(cursors::HAND),
-            Drag::Erase { .. } | Drag::PhonemeReset => Some(cursors::NO),
+            Drag::Protect { erase: false, .. } => Some(cursors::CROSS),
+            Drag::Erase { .. } | Drag::PhonemeReset | Drag::Protect { .. } => Some(cursors::NO),
             Drag::Resize(_) => Some(cursors::SIZE_WE),
             Drag::Move(_) => Some(cursors::SIZE_ALL),
             Drag::Select { .. } => Some(cursors::CROSS),
@@ -605,6 +611,7 @@ impl Drag {
                 | Drag::CurveTransform(_)
                 | Drag::Phoneme(_)
                 | Drag::PhonemeReset
+                | Drag::Protect { .. }
         )
     }
 }
@@ -696,6 +703,7 @@ impl PianoRoll {
             panel_dropdown: None,
             toolbar_tip: None,
             toolbar_tip_timer: None,
+            protect_brush: false,
         }
     }
 
@@ -779,6 +787,24 @@ impl PianoRoll {
     /// `noteBatchEditCommand` for the edits that read the part's render phrases. The asynchronous
     /// ones run the renderer off the UI thread under `MessageBox.ShowProcessing`, then edit the
     /// part as one undo group.
+    /// `RegenerateDiffSingerPhrase`, which runs only on a DiffSinger track.
+    fn regenerate_diffsinger_phrase(&mut self, main: &Entity<MainWindow>, cx: &mut Context<Self>) {
+        let main_window = main.read(cx);
+        let project = main_window.doc().project();
+        let Some(part) = self.vm.part(project) else {
+            return;
+        };
+        if !diffsinger_items(project, part).renderer {
+            return;
+        }
+        let part_id = part.id;
+        let selected: Vec<NoteId> = self.selected_notes(part).iter().map(|n| n.id).collect();
+        let phrases = self.final_pitch_phrases(project, main_window, part);
+        let planner = main_window.playback().planner();
+        let evict_part = move || planner.evict_part(part_id);
+        main.update(cx, |main, _| main.edit_doc(|doc| render_edits::regenerate_diffsinger_phrase(doc, part_id, &selected, &phrases, evict_part)));
+    }
+
     fn run_render_batch(&mut self, main: &Entity<MainWindow>, kind: notes_menu::RenderBatch, window: &mut Window, cx: &mut Context<Self>) {
         use notes_menu::RenderBatch;
         use crate::views::dialogs::message_box;
@@ -1522,6 +1548,7 @@ impl PianoRoll {
     fn on_toolbar_click(&mut self, item: &ToolbarItem, project: &UProject, strings: &crate::i18n::Strings) {
         match item.button {
             ToolbarButton::Snap => self.vm.is_snap_on = !self.vm.is_snap_on,
+            ToolbarButton::TakeLock => self.protect_brush = !self.protect_brush_active(project),
             ToolbarButton::SnapDiv => {
                 let mut items = vec![
                     ContextItem::new(strings.get("pianoroll.toggle.snap.auto"), Some(MenuAction::SnapDiv(-2))),
@@ -1845,6 +1872,20 @@ impl PianoRoll {
                 main.update(cx, |main, _| main.edit_doc(|doc| edit.run(doc, part_id, &selected)));
             }
             MenuAction::RenderBatch(kind) => self.run_render_batch(main, kind, window, cx),
+            MenuAction::RegenerateDiffSinger => self.regenerate_diffsinger_phrase(main, cx),
+            MenuAction::RerollTakeLock => {
+                let Some(part) = self.vm.part(project) else {
+                    return;
+                };
+                let mut ranges: Vec<(i32, i32)> =
+                    self.selected_notes(part).iter().map(|n| (part.position + n.position, part.position + n.end())).collect();
+                if ranges.is_empty() {
+                    ranges.push((part.position, part.end()));
+                }
+                openutau_diffsinger::take_reroll::request(part.track_no, &ranges);
+                let notification = openutau_doc::Notification::PreRender { part_id: Some(part_id), focus_tick: -1 };
+                main.update(cx, |main, _| main.edit_doc(|doc| doc.notify(notification)));
+            }
             MenuAction::Quantize => {
                 let selected = self.vm.part(project).map(|part| self.selected_notes(part).iter().map(|n| n.id).collect::<Vec<_>>()).unwrap_or_default();
                 let edit = openutau_doc::editing::QuantizeNotes::new(project.resolution() * 4 / self.vm.snap_div.max(1));
@@ -2058,7 +2099,7 @@ impl PianoRoll {
         if event.button != MouseButton::Left {
             return;
         }
-        if let Some(item) = Self::toolbar_item_at(main.read(cx), &layout, window, x, y) {
+        if let Some(item) = self.toolbar_item_at(main.read(cx), &layout, window, x, y) {
             if let Some((_, state)) = self.toolbar_tip.as_mut() {
                 *state = ToolTipState::Dismissed;
             }
@@ -2451,6 +2492,11 @@ impl PianoRoll {
                 Self::execute_group(main, "command.vibrato.edit", commands, cx);
             }
             PanelHit::AutoVibratoCheck => self.update_panel_choices(|choices| choices.auto_vibrato_toggle = !choices.auto_vibrato_toggle),
+            PanelHit::NewVariationSeed => {
+                let seed = openutau_core::ustx::project::random_non_negative_i32();
+                let commands = note_properties::new_variation_seed_commands(project, part, &selected, seed);
+                Self::execute_group(main, "command.vibrato.edit", commands, cx);
+            }
         }
     }
 
@@ -2761,6 +2807,9 @@ impl PianoRoll {
         (menu_x, menu_y): (f32, f32),
         cx: &mut Context<Self>,
     ) {
+        if self.begin_protect(main, true, point, cx) {
+            return;
+        }
         let (tool, pen_plus, show_pitch, show_vibrato, lock_pitch, lock_vibrato) = {
             let prefs = preferences::get();
             let tool = prefs.edit_tool.base_tool;
@@ -2799,7 +2848,8 @@ impl PianoRoll {
                 self.selection = vec![note_id];
             }
             if !self.selection.is_empty() {
-                let items = notes_menu::note_menu(main_window.strings(), self.selection.len(), &self.legacy_plugin_names());
+                let diffsinger = diffsinger_items(project, part);
+                let items = notes_menu::note_menu(main_window.strings(), self.selection.len(), &self.legacy_plugin_names(), diffsinger);
                 self.popups = vec![MenuPopup::context(items, menu_x, menu_y)];
             }
         } else if tool == ERASER_TOOL || pen_plus {
@@ -2814,6 +2864,9 @@ impl PianoRoll {
             modifiers.control == control && modifiers.shift == shift && modifiers.alt == alt && !modifiers.platform
         };
         let ctrl = only(true, false, false);
+        if !ctrl && self.begin_protect(main, false, point, cx) {
+            return;
+        }
         let tool = preferences::get().edit_tool.base_tool;
         let project = main.read(cx).doc().project();
         let Some(part) = self.vm.part(project) else {
@@ -3110,6 +3163,25 @@ impl PianoRoll {
         });
     }
 
+    /// Whether the take lock brush is on for the open part.
+    fn protect_brush_active(&self, project: &UProject) -> bool {
+        self.protect_brush && self.vm.part(project).is_some_and(|part| is_diffsinger(project, part).1)
+    }
+
+    /// `ProtectRangeEditState.Begin`, when the brush is on. The undo group has no name, as in
+    /// the original.
+    fn begin_protect(&mut self, main: &Entity<MainWindow>, erase: bool, (x, _): (f64, f64), cx: &mut Context<Self>) -> bool {
+        let project = main.read(cx).doc().project();
+        if !self.protect_brush_active(project) {
+            return false;
+        }
+        let duration = self.vm.part(project).map_or(0, |part| part.duration);
+        let tick = note_edit::point_to_tick(&self.vm, x).clamp(0, duration.max(0));
+        self.drag = Some(Drag::Protect { erase, start: tick, current: tick });
+        main.update(cx, |main, _| main.edit_doc(|doc| doc.start_undo_group(None, false)));
+        true
+    }
+
     /// `NoteEditState.Begin` and the first `Update`.
     fn start_note_edit(&mut self, main: &Entity<MainWindow>, drag: Drag, name_key: &str, point: (f64, f64), cx: &mut Context<Self>) {
         main.update(cx, |main, _| main.start_undo_group(name_key));
@@ -3208,6 +3280,10 @@ impl PianoRoll {
                 *temp = note_edit::notes_in_box(&self.vm, part, resolution, *start, x, y);
                 return;
             }
+            Some(Drag::Protect { current, .. }) => {
+                *current = note_edit::point_to_tick(&self.vm, x).clamp(0, part.duration.max(0));
+                return;
+            }
             _ => return,
         };
         if edits.is_empty() {
@@ -3247,6 +3323,10 @@ impl PianoRoll {
                 let project = main.read(cx).doc().project();
                 let merge = match (&drag, self.vm.part(project)) {
                     (Drag::PitchPoint(edit), Some(part)) => pitch::pitch_edit_end(&self.vm, project, part, edit),
+                    (&Drag::Protect { erase, start, current }, Some(part)) => {
+                        brushed_ranges(part.preserved_ranges.as_deref(), start.min(current), start.max(current), erase)
+                            .map(|ranges| Box::new(SetPreservedRangesCommand::new(project, part.id, ranges)) as Box<dyn UCommand>)
+                    }
                     _ => None,
                 };
                 main.update(cx, |main, cx| {
@@ -3354,6 +3434,11 @@ impl PianoRoll {
                 let project = main.read(cx).doc().project();
                 self.selection = self.vm.part(project).map(|part| part.notes.iter().map(|n| n.id).collect()).unwrap_or_default();
             }
+            "r" if m.control && m.shift && !m.alt => {
+                if !self.selection.is_empty() {
+                    self.regenerate_diffsinger_phrase(&main, cx);
+                }
+            }
             // `LoadRenderedPitch` of the selected notes; nothing without a selection.
             "r" if ctrl_only => {
                 if !self.selection.is_empty() {
@@ -3448,7 +3533,7 @@ impl PianoRoll {
             "p" if none => self.vm.is_snap_on = !self.vm.is_snap_on,
             "p" if alt => {
                 let layout = Self::layout(window);
-                let items = Self::toolbar_items(main.read(cx), &layout, window, layout.show_note_params);
+                let items = self.toolbar_items(main.read(cx), &layout, window, layout.show_note_params);
                 if let Some(item) = items.iter().find(|item| item.button == ToolbarButton::SnapDiv) {
                     let item = *item;
                     self.on_toolbar_click(&item, project, main.read(cx).strings());
@@ -3960,7 +4045,8 @@ impl PianoRoll {
             return;
         }
         // `editState.MouseButton != args.InitialPressMouseButton`: another button's release.
-        let right_drag = matches!(&self.drag, Some(Drag::PitchReset { .. } | Drag::Erase { right: true } | Drag::PhonemeReset))
+        let right_drag =
+            matches!(&self.drag, Some(Drag::PitchReset { .. } | Drag::Erase { right: true } | Drag::PhonemeReset | Drag::Protect { erase: true, .. }))
             || matches!(&self.drag, Some(Drag::Exp(edit)) if edit.reset);
         if self.drag.is_some() && event.button != MouseButton::Middle && (event.button == MouseButton::Right) != right_drag {
             return;
@@ -4186,6 +4272,18 @@ impl PianoRoll {
         }
 
         let mut notes_layer = Layer::clipped(notes);
+        // `DrawPreservedRanges`, under the notes.
+        for range in part.preserved_ranges.iter().flatten() {
+            if let Some(rect) = tick_range_rect(&self.vm, notes, range.start, range.end) {
+                notes_layer.rect(rect, crate::theme::argb(38, 96, 200, 128));
+            }
+        }
+        if let Some(Drag::Protect { start, current, .. }) = self.drag {
+            if let Some(rect) = tick_range_rect(&self.vm, notes, start.min(current), start.max(current)) {
+                let fill = crate::theme::argb(72, 120, 220, 150);
+                notes_layer.bordered(rect, fill, 0.0, 1.0, fill);
+            }
+        }
         let selection: Vec<NoteId> = match &self.drag {
             Some(Drag::Select { temp, .. }) => self.selection.iter().chain(temp).copied().collect(),
             _ => self.selection.clone(),
@@ -4292,9 +4390,10 @@ impl PianoRoll {
             is_snap_on: self.vm.is_snap_on,
             snap_div_text: self.vm.snap_div_text(),
             key_text: format!("1={}", music_math::KEYS_IN_OCTAVE[project.key.rem_euclid(12) as usize].0),
+            is_protect_brush: self.protect_brush_active(project),
         };
         let mut toolbar = Layer::default();
-        let items = Self::toolbar_items(main, layout, window, prefs.show_note_params);
+        let items = self.toolbar_items(main, layout, window, prefs.show_note_params);
         piano_roll_toolbar::paint_toolbar(&mut toolbar, &items, &state, theme, layout.note_params_column(), &measure);
         list.layers.push(toolbar);
         if prefs.show_note_params {
@@ -4402,20 +4501,22 @@ impl PianoRoll {
         values
     }
 
-    fn toolbar_items(main: &MainWindow, layout: &PianoRollLayout, window: &Window, show_note_params: bool) -> Vec<ToolbarItem> {
+    fn toolbar_items(&self, main: &MainWindow, layout: &PianoRollLayout, window: &Window, show_note_params: bool) -> Vec<ToolbarItem> {
         const MENU_MARGIN: f32 = 2.0;
         const MENU_GAP: f32 = 12.0;
         let menu = menus::piano_roll_menu(main.strings());
         let menu_right = menus::menu_bar_item_bounds(window, &menu, main.family()).last().map_or(0.0, |(x, w)| x + w);
-        piano_roll_toolbar::toolbar_items(MENU_MARGIN + menu_right + MENU_GAP, layout.note_params_column(), show_note_params)
+        let project = main.doc().project();
+        let show_take_lock = self.vm.part(project).is_some_and(|part| is_diffsinger(project, part).1);
+        piano_roll_toolbar::toolbar_items(MENU_MARGIN + menu_right + MENU_GAP, layout.note_params_column(), show_note_params, show_take_lock)
     }
 
     /// The toolbar button at a point; the note properties column covers the buttons that
     /// overflow into it.
-    fn toolbar_item_at(main: &MainWindow, layout: &PianoRollLayout, window: &Window, x: f32, y: f32) -> Option<ToolbarItem> {
+    fn toolbar_item_at(&self, main: &MainWindow, layout: &PianoRollLayout, window: &Window, x: f32, y: f32) -> Option<ToolbarItem> {
         let show_note_params = preferences::get().show_note_params;
         let covered_by_column = |x: f32| show_note_params && x >= layout.note_params_column().x;
-        Self::toolbar_items(main, layout, window, show_note_params)
+        self.toolbar_items(main, layout, window, show_note_params)
             .into_iter()
             .find(|item| item.rect.contains(x, y) && (matches!(item.button, ToolbarButton::NoteParams) || !covered_by_column(x)))
     }
@@ -4429,7 +4530,7 @@ impl PianoRoll {
         };
         let (x, y) = self.value_tip_pointer;
         let free = !pressed && self.drag.is_none() && self.popups.is_empty() && self.panel_dropdown.is_none();
-        let hovered = if free { Self::toolbar_item_at(main.read(cx), &Self::layout(window), window, x, y).map(|item| item.button) } else { None };
+        let hovered = if free { self.toolbar_item_at(main.read(cx), &Self::layout(window), window, x, y).map(|item| item.button) } else { None };
         let previous = self.toolbar_tip;
         if previous.map(|(button, _)| button) == hovered {
             return;
@@ -4810,6 +4911,62 @@ fn duplicate_selection(
         }
         pairs
     })
+}
+
+/// The note menu's DiffSinger items: `Renderer is DiffSingerRenderer`, and `IsDiffSinger` (the
+/// renderer's or the singer's type) with `DiffSingerTakeLock`.
+fn diffsinger_items(project: &UProject, part: &UVoicePart) -> notes_menu::DiffSingerItems {
+    let (renderer, is_diffsinger) = is_diffsinger(project, part);
+    notes_menu::DiffSingerItems { renderer, reroll: is_diffsinger && preferences::get().diff_singer_take_lock }
+}
+
+/// Whether the part's track renders with DiffSinger, and `UpdateIsDiffSinger`: that, or a
+/// DiffSinger singer.
+fn is_diffsinger(project: &UProject, part: &UVoicePart) -> (bool, bool) {
+    let Some(track) = project.tracks.get(part.track_no) else {
+        return (false, false);
+    };
+    let renderer = track.renderer_settings.renderer.as_deref() == Some(openutau_render::renderers::DIFFSINGER);
+    let singer = track.singer_ref.as_ref().is_some_and(|s| s.singer_type() == openutau_core::ustx::USingerType::DiffSinger);
+    (renderer, renderer || singer)
+}
+
+/// `ProtectRangeEditState.End`: the part's preserved ranges with `start..end` painted or
+/// erased, or `None` when that changes nothing.
+fn brushed_ranges(current: Option<&[UTickRange]>, start: i32, end: i32, erase: bool) -> Option<Option<Vec<UTickRange>>> {
+    if end <= start {
+        return None;
+    }
+    let mut ranges: Vec<UTickRange> = current.unwrap_or_default().to_vec();
+    if erase {
+        ranges = ranges
+            .into_iter()
+            .flat_map(|range| {
+                if range.end <= start || range.start >= end {
+                    return vec![range];
+                }
+                let mut kept = vec![];
+                if range.start < start {
+                    kept.push(UTickRange::new(range.start, start));
+                }
+                if range.end > end {
+                    kept.push(UTickRange::new(end, range.end));
+                }
+                kept
+            })
+            .collect();
+    } else {
+        ranges.push(UTickRange::new(start, end));
+    }
+    let normalized = SetPreservedRangesCommand::normalize(Some(ranges));
+    (!SetPreservedRangesCommand::same_ranges(current, normalized.as_deref())).then_some(normalized)
+}
+
+/// `DrawTickRange`: a tick span of the part across the notes canvas, cut to its width.
+fn tick_range_rect(vm: &NotesViewModel, notes: Rect, start: i32, end: i32) -> Option<Rect> {
+    let x0 = ((start as f64 - vm.tick_offset) * vm.tick_width).max(0.0) as f32;
+    let x1 = (((end as f64 - vm.tick_offset) * vm.tick_width) as f32).min(notes.w);
+    (x1 > x0).then(|| Rect::new(notes.x + x0, notes.y, x1 - x0, notes.h))
 }
 
 /// `MergeSelectedNotes`: the first note takes the joined lyrics without the slurs, or its own
@@ -5296,6 +5453,20 @@ fn render_menu_bar(
 mod tests {
     use super::*;
     use openutau_core::format::ustx;
+
+    #[test]
+    fn the_take_lock_brush_paints_merges_and_erases_ranges() {
+        let r = UTickRange::new;
+        let current = [r(0, 100), r(300, 400)];
+
+        assert_eq!(brushed_ranges(Some(&current), 100, 200, false), Some(Some(vec![r(0, 200), r(300, 400)])));
+        assert_eq!(brushed_ranges(Some(&current), 50, 350, true), Some(Some(vec![r(0, 50), r(350, 400)])));
+        assert_eq!(brushed_ranges(Some(&current), 0, 400, true), Some(None));
+        // Painting inside a range, erasing empty space and a click without a drag change nothing.
+        assert_eq!(brushed_ranges(Some(&current), 10, 90, false), None);
+        assert_eq!(brushed_ranges(Some(&current), 150, 250, true), None);
+        assert_eq!(brushed_ranges(None, 120, 120, false), None);
+    }
 
     fn project_with_part(position: i32, duration: i32) -> (UProject, PartId) {
         let mut project = ustx::create();

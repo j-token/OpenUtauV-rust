@@ -321,6 +321,46 @@ fn set_curve_commands_merge_into_one_when_the_group_ends() {
 }
 
 #[test]
+fn utauv_pitch_batch_edits_undo_in_one_step() {
+    use crate::editing::{BakePointsToPitd, BatchEdit, RandomPitchDeviation, SimplifyPitchPoints};
+    use openutau_core::ustx::{PitchPoint, PitchPointShape};
+
+    let (mut doc, part_id) = doc_with_part();
+    let mut bent = note(480, 480, "a");
+    bent.pitch.data = (0..5).map(|i| PitchPoint::new(i as f32 * 10.0, (i % 2) as f32 * 0.5, PitchPointShape::L)).collect();
+    bent.vibrato.set_length(50.0);
+    bent.vibrato.set_vol_link(40.0);
+    let id = bent.id;
+    doc.start_undo_group(None, false);
+    add_note(&mut doc, part_id, note(0, 480, "a"));
+    add_note(&mut doc, part_id, bent);
+    doc.end_undo_group();
+    let snapshot = |doc: &DocManager| {
+        let part = voice(doc.project(), part_id);
+        let curve = |a: &str| part.curve(a).map(|c| (c.xs.clone(), c.ys.clone())).unwrap_or_default();
+        let n = part.notes.iter().find(|n| n.id == id).unwrap();
+        (n.pitch.clone(), n.vibrato, curve(abbr::PITD), curve(abbr::DYN))
+    };
+    let before = snapshot(&doc);
+
+    let edits: [Box<dyn BatchEdit>; 3] =
+        [Box::new(RandomPitchDeviation { noise_scale: 1.0, noise_frequency: 1.0, seed: 3 }), Box::new(BakePointsToPitd), Box::new(SimplifyPitchPoints)];
+    for edit in edits {
+        edit.run(&mut doc, part_id, &[id]);
+        assert_ne!(snapshot(&doc), before, "{}", edit.name());
+        doc.undo();
+        assert_eq!(snapshot(&doc), before, "{}", edit.name());
+    }
+
+    BakePointsToPitd.run(&mut doc, part_id, &[id]);
+    let (pitch, vibrato, pitd, dyn_curve) = snapshot(&doc);
+    assert_eq!(pitch.data.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(), [(-25.0, 0.0), (0.0, 0.0)]);
+    assert_eq!((vibrato.length(), vibrato.vol_link()), (0.0, 0.0));
+    assert!(!pitd.0.is_empty() && pitd.1.iter().any(|&y| y != 0));
+    assert!(!dyn_curve.0.is_empty());
+}
+
+#[test]
 fn removing_a_track_moves_parts_and_undo_puts_them_back() {
     let mut project = ustx::create();
     project.tracks.push(UTrack::named("Track2"));
