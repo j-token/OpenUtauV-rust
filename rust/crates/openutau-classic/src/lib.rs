@@ -17,6 +17,7 @@ pub mod tools_manager;
 pub mod voicebank;
 pub mod voicebank_config;
 pub mod voicebank_files;
+pub mod voicebank_fingerprint;
 pub mod voicebank_loader;
 pub mod watcher;
 

@@ -155,13 +155,13 @@ C#을 그대로 따른 동작(원본 버그일 수 있음):
   - `Singer` 트레이트에 `lip_sync_portraits`, `lip_sync_avatars`, `load_lip_sync_portrait`, `load_lip_sync_avatar`를 기본값(비어 있음)으로 넣었다(`USinger`의 가상 멤버와 같음).
   - `views/portrait.rs`: `LipSyncBlender`(새 이미지를 80ms 동안 불투명도 0→1로 겹친다. 섞는 중에 바뀌면 그때의 화면 위에서 다시 시작한다. 처음 바뀔 때와 보간 끔은 바로 바뀐다). C#은 `RenderTargetBitmap`에 합성하지만 여기서는 같은 순서의 이미지 층을 불투명도와 함께 겹쳐 그린다. `SingerImages`가 스탠딩·아이콘의 입 모양 이미지를 함께 읽고(`LoadLipSyncPortraits`/`LoadLipSyncAvatars`), `update_lip_sync`(`UpdateLipSync`), `compute_viseme`(`ComputeViseme`: 정지 중이면 없음, 파트가 없거나 음소 밖이면 "n")를 둔다.
   - 피아노 롤: 그릴 때마다 설정 `LipSyncEnabled`, `LipSyncInterpolation`(P3가 저장만 해 둔 것)으로 입 모양을 고르고, 섞는 동안 다음 프레임을 요청한다.
+  - 가수별 입 모양 이미지: `character.yaml`의 `portrait_a`…`portrait_n`, `image_a`…`image_n`(`VoicebankConfig`, 빈 값은 무시)을 `Voicebank.lip_sync_portraits`/`lip_sync_images`에 읽고, `ClassicSinger`·`DiffSingerSinger`가 트레이트 네 메서드를 구현한다. 경로는 가수 폴더 기준이고 파일이 없으면 `None`이다(C# `LoadLipSyncPortrait`/`LoadLipSyncAvatar`). 공용 함수는 `openutau_classic::classic_singer::load_lip_sync_image`.
 
 미룬 것:
 
 | 항목 | 이유 |
 |---|---|
-| 가수별 입 모양 이미지 읽기 | C#은 `VoicebankConfig`의 `portrait_a`…`image_n`을 `ClassicSinger`·`DiffSingerSinger`가 읽는다. Rust에서는 `openutau-classic`, `openutau-diffsinger`가 이 작업 범위 밖이라 트레이트 기본값만 넣었다. 두 crate가 위 네 메서드를 구현하면 피아노 롤이 바로 입 모양을 그린다 |
-| 트랙 헤더 아이콘 립싱크(`TrackHeaderViewModel.UpdateAvatarLipSync`) | 위 이미지가 없으면 확인할 수 없어 피아노 롤만 연결했다. `SingerImages`·`LipSyncBlender`를 그대로 쓸 수 있다 |
+| 트랙 헤더 아이콘 립싱크(`TrackHeaderViewModel.UpdateAvatarLipSync`) | 가수 이미지는 이제 읽히지만 앱 쪽은 피아노 롤만 연결했다. `SingerImages`·`LipSyncBlender`를 그대로 쓸 수 있다 |
 | 영상 내보내기 | 아래 시험 결과 |
 
 영상 내보내기 시험 결과: GPUI 0.2.2에는 창의 프레임을 CPU로 읽어 오는 공개 API가 없다. Windows 렌더러는 DirectX 스왑체인에 바로 그리고, 소스에서 GPU→CPU 복사(`D3D11_USAGE_STAGING`)는 DirectWrite 글리프 래스터화(`direct_write.rs`)에만 있다. `Application::headless()`는 창을 열지 않을 뿐 그리지 않고, 그 headless 플랫폼도 Linux에만 있다. 기존 캡처 코드(`src/bin/*capture*`)도 없다. 그래서 창 없이 피아노 롤을 그릴 수 없어 넘겼다. 대안:

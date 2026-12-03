@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -43,6 +43,10 @@ impl VoicebankLoader {
 
     /// Reads the info of every voicebank under the base path, without otos.
     pub fn search_all(&self) -> Vec<Voicebank> {
+        self.find_character_files().into_iter().filter_map(|file_path| self.load_info_at(&file_path)).collect()
+    }
+
+    pub fn find_character_files(&self) -> Vec<PathBuf> {
         if !self.base_path.is_dir() {
             return Vec::new();
         }
@@ -55,18 +59,18 @@ impl VoicebankLoader {
             }
         }
         files
-            .into_iter()
-            .filter_map(|file_path| {
-                let mut voicebank = Voicebank::default();
-                match load_info(&mut voicebank, &file_path, &self.base_path) {
-                    Ok(()) => Some(voicebank),
-                    Err(e) => {
-                        log::error!("Failed to load {} info. {e:#}", file_path.display());
-                        None
-                    }
-                }
-            })
-            .collect()
+    }
+
+    /// The info of the voicebank whose character.txt is `file_path`, without otos.
+    pub fn load_info_at(&self, file_path: &Path) -> Option<Voicebank> {
+        let mut voicebank = Voicebank::default();
+        match load_info(&mut voicebank, file_path, &self.base_path) {
+            Ok(()) => Some(voicebank),
+            Err(e) => {
+                log::error!("Failed to load {} info. {e:#}", file_path.display());
+                None
+            }
+        }
     }
 }
 
@@ -205,8 +209,26 @@ pub fn apply_config(bank: &mut Voicebank, config: &VoicebankConfig) {
         bank.portrait_opacity = config.portrait_opacity;
         bank.portrait_height = config.portrait_height;
     }
+    fn lip_sync(map: &mut HashMap<String, String>, entries: [(&str, &Option<String>); 6]) {
+        for (key, path) in entries {
+            if let Some(path) = non_blank(path) {
+                map.insert(key.into(), path.clone());
+            }
+        }
+    }
+    lip_sync(
+        &mut bank.lip_sync_portraits,
+        [("a", &config.portrait_a), ("i", &config.portrait_i), ("u", &config.portrait_u), ("e", &config.portrait_e), ("o", &config.portrait_o), ("n", &config.portrait_n)],
+    );
+    lip_sync(
+        &mut bank.lip_sync_images,
+        [("a", &config.image_a), ("i", &config.image_i), ("u", &config.image_u), ("e", &config.image_e), ("o", &config.image_o), ("n", &config.image_n)],
+    );
     if let Some(author) = non_blank(&config.author) {
         bank.author = author.clone();
+    }
+    if let Some(team) = non_blank(&config.team) {
+        bank.team = team.clone();
     }
     if let Some(voice) = non_blank(&config.voice) {
         bank.voice = voice.clone();

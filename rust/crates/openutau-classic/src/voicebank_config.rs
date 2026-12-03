@@ -58,7 +58,20 @@ pub struct VoicebankConfig {
     pub portrait: Option<String>,
     pub portrait_opacity: f32,
     pub portrait_height: i32,
+    pub portrait_a: Option<String>,
+    pub portrait_i: Option<String>,
+    pub portrait_u: Option<String>,
+    pub portrait_e: Option<String>,
+    pub portrait_o: Option<String>,
+    pub portrait_n: Option<String>,
+    pub image_a: Option<String>,
+    pub image_i: Option<String>,
+    pub image_u: Option<String>,
+    pub image_e: Option<String>,
+    pub image_o: Option<String>,
+    pub image_n: Option<String>,
     pub author: Option<String>,
+    pub team: Option<String>,
     pub voice: Option<String>,
     pub web: Option<String>,
     pub version: Option<String>,
@@ -82,7 +95,20 @@ impl Default for VoicebankConfig {
             portrait: None,
             portrait_opacity: 0.67,
             portrait_height: 0,
+            portrait_a: None,
+            portrait_i: None,
+            portrait_u: None,
+            portrait_e: None,
+            portrait_o: None,
+            portrait_n: None,
+            image_a: None,
+            image_i: None,
+            image_u: None,
+            image_e: None,
+            image_o: None,
+            image_n: None,
             author: None,
+            team: None,
             voice: None,
             web: None,
             version: None,
@@ -217,6 +243,35 @@ subbanks:
         assert_eq!(subbank.prefix, "");
         assert_eq!(subbank.suffix, "_F4");
         assert_eq!(config.portrait_opacity, 0.67);
+    }
+
+    #[test]
+    fn lip_sync_and_team_keys_follow_csharp_names_and_order() {
+        let config = VoicebankConfig {
+            portrait_a: Some("a.png".into()),
+            image_n: Some("n.png".into()),
+            author: Some("me".into()),
+            team: Some("Team A".into()),
+            voice: Some("you".into()),
+            ..Default::default()
+        };
+
+        let yaml = config.to_yaml().unwrap();
+
+        assert_eq!(yaml, "portrait_opacity: 0.67\nportrait_height: 0\nportrait_a: a.png\nimage_n: n.png\nauthor: me\nteam: Team A\nvoice: you\n");
+        assert_eq!(VoicebankConfig::load_str(&yaml).unwrap().unwrap(), config);
+    }
+
+    #[test]
+    fn blank_lip_sync_entries_and_team_are_ignored() {
+        let config = VoicebankConfig::load_str("portrait_i: i.png\nportrait_u: ''\nimage_e: e.png\nteam: ' '\n").unwrap().unwrap();
+        let mut bank = Voicebank::default();
+
+        crate::voicebank_loader::apply_config(&mut bank, &config);
+
+        assert_eq!(bank.lip_sync_portraits, HashMap::from([("i".to_string(), "i.png".to_string())]));
+        assert_eq!(bank.lip_sync_images, HashMap::from([("e".to_string(), "e.png".to_string())]));
+        assert_eq!(bank.team, "");
     }
 
     #[test]

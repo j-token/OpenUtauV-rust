@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, Context};
 use indexmap::IndexMap;
+use openutau_classic::classic_singer::load_lip_sync_image;
 use openutau_classic::text;
 use openutau_classic::Voicebank;
 use openutau_core::ustx::{Singer, SingerRef, TextEncoding, UOto, USingerType, USubbank};
@@ -48,6 +49,7 @@ pub struct DiffSingerSinger {
     /// Building, handing out and freeing the models are mutually exclusive. A model in use stays
     /// alive through its `Arc` when `free_memory` drops the singer's reference.
     models: Mutex<Models>,
+    fingerprint: Mutex<String>,
 }
 
 impl DiffSingerSinger {
@@ -132,6 +134,7 @@ impl DiffSingerSinger {
             language_ids,
             ds_config,
             models: Mutex::new(Models::default()),
+            fingerprint: Mutex::new(String::new()),
         }
     }
 
@@ -269,6 +272,9 @@ impl Singer for DiffSingerSinger {
     fn author(&self) -> String {
         self.voicebank.author.clone()
     }
+    fn team(&self) -> String {
+        self.voicebank.team.clone()
+    }
     fn voice(&self) -> String {
         self.voicebank.voice.clone()
     }
@@ -335,6 +341,24 @@ impl Singer for DiffSingerSinger {
         }
         std::fs::read(portrait).ok()
     }
+    fn lip_sync_portraits(&self) -> HashMap<String, String> {
+        self.voicebank.lip_sync_portraits.clone()
+    }
+    fn lip_sync_avatars(&self) -> HashMap<String, String> {
+        self.voicebank.lip_sync_images.clone()
+    }
+    fn load_lip_sync_portrait(&self, viseme: &str) -> Option<Vec<u8>> {
+        load_lip_sync_image(&self.location, &self.voicebank.lip_sync_portraits, viseme)
+    }
+    fn load_lip_sync_avatar(&self, viseme: &str) -> Option<Vec<u8>> {
+        load_lip_sync_image(&self.location, &self.voicebank.lip_sync_images, viseme)
+    }
+    fn fingerprint(&self) -> String {
+        self.fingerprint.lock().clone()
+    }
+    fn set_fingerprint(&self, fingerprint: &str) {
+        *self.fingerprint.lock() = fingerprint.into();
+    }
     fn free_memory(&self) {
         log::info!("Freeing memory for singer {}", self.id());
         let _dml_scope = onnx::enter_dml_scope();
@@ -398,5 +422,28 @@ mod tests {
         let error = DiffSingerSinger::new(voicebank(dir.path())).phoneme_tokenize("zz").unwrap_err().to_string();
 
         assert!(error.starts_with("Phoneme \"zz\" isn't supported by acoustic model. Please check "));
+    }
+
+    #[test]
+    fn lip_sync_images_and_team_come_from_character_yaml() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("lips")).unwrap();
+        std::fs::write(dir.path().join("lips").join("a.png"), b"portrait a").unwrap();
+        std::fs::write(dir.path().join("icon_n.png"), b"icon n").unwrap();
+        let config = openutau_classic::VoicebankConfig::load_str("portrait_a: lips/a.png\nportrait_i: lips/missing.png\nimage_n: icon_n.png\nteam: Team A\n")
+            .unwrap()
+            .unwrap();
+        let mut bank = voicebank(dir.path());
+        openutau_classic::voicebank_loader::apply_config(&mut bank, &config);
+
+        let singer = DiffSingerSinger::new(bank);
+
+        assert_eq!(singer.team(), "Team A");
+        assert_eq!(singer.lip_sync_portraits().len(), 2);
+        assert_eq!(singer.lip_sync_avatars(), HashMap::from([("n".to_string(), "icon_n.png".to_string())]));
+        assert_eq!(singer.load_lip_sync_portrait("a").as_deref(), Some(&b"portrait a"[..]));
+        assert_eq!(singer.load_lip_sync_portrait("i"), None);
+        assert_eq!(singer.load_lip_sync_portrait("o"), None);
+        assert_eq!(singer.load_lip_sync_avatar("n").as_deref(), Some(&b"icon n"[..]));
     }
 }

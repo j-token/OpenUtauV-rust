@@ -17,7 +17,7 @@ indexmap = "2"
 regex = "1"
 notify = "8"
 zip = { version = "7", default-features = false, features = ["deflate"] }
-xxhash-rust = { version = "0.8", features = ["xxh32"] }
+xxhash-rust = { version = "0.8", features = ["xxh32", "xxh64"] }
 unicode-normalization = "0.1"
 ignore = "0.4"
 

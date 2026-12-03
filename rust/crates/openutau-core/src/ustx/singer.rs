@@ -211,6 +211,9 @@ pub trait Singer: Send + Sync + Any {
     fn author(&self) -> String {
         String::new()
     }
+    fn team(&self) -> String {
+        String::new()
+    }
     fn voice(&self) -> String {
         String::new()
     }
@@ -302,6 +305,11 @@ pub trait Singer: Send + Sync + Any {
     }
     /// Called when the singer is no longer used; it may be used again later.
     fn free_memory(&self) {}
+    /// Set by the singer manager when it loads the singer, from the voicebank's files.
+    fn fingerprint(&self) -> String {
+        String::new()
+    }
+    fn set_fingerprint(&self, _fingerprint: &str) {}
     fn as_any(&self) -> &dyn Any;
 }
 

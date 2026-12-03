@@ -68,6 +68,7 @@ pub struct ClassicSinger {
     reload_scheduler: Mutex<Option<ReloadScheduler>>,
     session_lock: Mutex<()>,
     frqs: Mutex<FrqCache>,
+    fingerprint: Mutex<String>,
 }
 
 impl ClassicSinger {
@@ -83,6 +84,7 @@ impl ClassicSinger {
             reload_scheduler: Mutex::new(None),
             session_lock: Mutex::new(()),
             frqs: Mutex::new(HashMap::new()),
+            fingerprint: Mutex::new(String::new()),
         })
     }
 
@@ -306,6 +308,16 @@ fn build_oto_data(voicebank: &Voicebank) -> OtoData {
     OtoData { subbanks, otos, sources, oto_map, mapped, errors }
 }
 
+/// C# `LoadLipSyncPortrait`/`LoadLipSyncAvatar`: the image of `viseme`, relative to `location`.
+pub fn load_lip_sync_image(location: &Path, images: &HashMap<String, String>, viseme: &str) -> Option<Vec<u8>> {
+    let relative = images.get(viseme).filter(|rel| !rel.is_empty())?;
+    let path = location.join(relative);
+    if !path.is_file() {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 impl Singer for ClassicSinger {
     fn id(&self) -> String {
         self.voicebank.read().id.clone()
@@ -328,6 +340,9 @@ impl Singer for ClassicSinger {
     }
     fn author(&self) -> String {
         self.voicebank.read().author.clone()
+    }
+    fn team(&self) -> String {
+        self.voicebank.read().team.clone()
     }
     fn voice(&self) -> String {
         self.voicebank.read().voice.clone()
@@ -462,6 +477,26 @@ impl Singer for ClassicSinger {
         }
         std::fs::read(portrait).ok()
     }
+    fn lip_sync_portraits(&self) -> HashMap<String, String> {
+        self.voicebank.read().lip_sync_portraits.clone()
+    }
+    fn lip_sync_avatars(&self) -> HashMap<String, String> {
+        self.voicebank.read().lip_sync_images.clone()
+    }
+    fn load_lip_sync_portrait(&self, viseme: &str) -> Option<Vec<u8>> {
+        let voicebank = self.voicebank.read();
+        load_lip_sync_image(&voicebank.dir(), &voicebank.lip_sync_portraits, viseme)
+    }
+    fn load_lip_sync_avatar(&self, viseme: &str) -> Option<Vec<u8>> {
+        let voicebank = self.voicebank.read();
+        load_lip_sync_image(&voicebank.dir(), &voicebank.lip_sync_images, viseme)
+    }
+    fn fingerprint(&self) -> String {
+        self.fingerprint.lock().clone()
+    }
+    fn set_fingerprint(&self, fingerprint: &str) {
+        *self.fingerprint.lock() = fingerprint.into();
+    }
     fn free_memory(&self) {
         log::info!("Freeing memory for singer {}", self.id());
         let _session = self.session_lock.lock();
@@ -560,5 +595,41 @@ mod tests {
 
         assert!(singer.loaded());
         assert!(!singer.otos().is_empty());
+    }
+
+    #[test]
+    fn lip_sync_images_and_team_come_from_character_yaml() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("bank");
+        std::fs::create_dir_all(dir.join("lips")).unwrap();
+        std::fs::write(dir.join(CHAR_TXT), "name=Bank\n").unwrap();
+        std::fs::write(
+            dir.join("character.yaml"),
+            "portrait_a: lips/a.png\nportrait_e: ' '\nportrait_n: lips/missing.png\nimage_o: lips/o.png\nauthor: Me\nteam: Team A\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("lips").join("a.png"), b"portrait a").unwrap();
+        std::fs::write(dir.join("lips").join("o.png"), b"icon o").unwrap();
+
+        let voicebank = voicebank_loader::VoicebankLoader::new(base.path()).load_info_at(&dir.join(CHAR_TXT)).unwrap();
+        let singer = ClassicSinger::new(voicebank);
+
+        assert_eq!(singer.team(), "Team A");
+        assert_eq!(
+            singer.lip_sync_portraits(),
+            HashMap::from([("a".to_string(), "lips/a.png".to_string()), ("n".to_string(), "lips/missing.png".to_string())])
+        );
+        assert_eq!(singer.lip_sync_avatars(), HashMap::from([("o".to_string(), "lips/o.png".to_string())]));
+        assert_eq!(singer.load_lip_sync_portrait("a").as_deref(), Some(&b"portrait a"[..]));
+        assert_eq!(singer.load_lip_sync_portrait("n"), None);
+        assert_eq!(singer.load_lip_sync_portrait("e"), None);
+        assert_eq!(singer.load_lip_sync_avatar("o").as_deref(), Some(&b"icon o"[..]));
+        assert_eq!(singer.load_lip_sync_avatar("a"), None);
+
+        std::fs::write(dir.join("character.yaml"), "author: Me\n").unwrap();
+        singer.reload();
+
+        assert_eq!(singer.team(), "");
+        assert!(singer.lip_sync_portraits().is_empty());
     }
 }

@@ -1,17 +1,19 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use once_cell::sync::Lazy;
-use openutau_core::ustx::{localized_name, SingerRef, UProject, USingerType};
+use openutau_core::ustx::{localized_name, Singer, SingerRef, UProject, USingerType};
 use openutau_core::util::path_manager::PathManager;
 use openutau_core::util::preferences;
 use parking_lot::{Mutex, RwLock};
 
 use crate::classic_singer::{ClassicSinger, ReloadScheduler};
+use crate::text;
 use crate::voicebank::Voicebank;
+use crate::voicebank_fingerprint;
 use crate::voicebank_loader::VoicebankLoader;
 
 /// Builds the singer for a voicebank found by the classic loader (C# `ClassicSingerLoader.AdjustSingerType`).
@@ -48,6 +50,18 @@ pub struct SingerManager {
     reload_queue: Mutex<Vec<SingerRef>>,
     reload_generation: Arc<AtomicU64>,
     singers_used: Mutex<Vec<SingerRef>>,
+    /// Old singer to the singer that replaced it, kept while the old one is alive.
+    replacements: Mutex<Vec<(Weak<dyn Singer>, SingerRef)>>,
+}
+
+/// Reuses the previous singer at `location` when its files have not changed.
+fn try_reuse(by_location: &HashMap<String, SingerRef>, location: &Path) -> Option<SingerRef> {
+    let existing = by_location.get(&location.to_string_lossy().to_lowercase())?;
+    let previous = existing.fingerprint();
+    if !existing.found() || previous.is_empty() {
+        return None;
+    }
+    (voicebank_fingerprint::compute(location)? == previous).then(|| existing.clone())
 }
 
 static INSTANCE: Lazy<SingerManager> = Lazy::new(SingerManager::new);
@@ -64,6 +78,7 @@ impl SingerManager {
             reload_queue: Mutex::new(Vec::new()),
             reload_generation: Arc::new(AtomicU64::new(0)),
             singers_used: Mutex::new(Vec::new()),
+            replacements: Mutex::new(Vec::new()),
         }
     }
 
@@ -102,16 +117,30 @@ impl SingerManager {
         self.singer_groups.read().clone()
     }
 
+    /// Singers whose files are unchanged since the last search (same fingerprint) are kept as they
+    /// are. A singer replaced by a changed one under the same id is remembered as outdated.
     pub fn search_all_singers(&'static self) {
         log::info!("Searching singers.");
         let path_manager = PathManager::inst();
         let _ = std::fs::create_dir_all(path_manager.singers_path());
         let started = Instant::now();
         let singers_paths = path_manager.singers_paths();
-        let mut found = self.find_classic_singers(&singers_paths);
+        let previous = self.singers();
+        let mut by_location: HashMap<String, SingerRef> = HashMap::new();
+        for singer in previous.values() {
+            let location = singer.location();
+            if !location.is_empty() {
+                by_location.entry(location.to_lowercase()).or_insert_with(|| singer.clone());
+            }
+        }
+        let (mut found, reused) = self.find_classic_singers(&singers_paths, &by_location);
         let loaders = self.registry.read().loaders.clone();
         for loader in loaders {
-            found.extend(loader.find_all_singers(&singers_paths));
+            for singer in loader.find_all_singers(&singers_paths) {
+                let location = singer.location();
+                singer.set_fingerprint(&voicebank_fingerprint::compute(Path::new(&location)).unwrap_or_default());
+                found.push(singer);
+            }
         }
 
         let mut singers: Vec<SingerRef> = Vec::new();
@@ -119,6 +148,9 @@ impl SingerManager {
         for singer in &found {
             let id = singer.id();
             if !by_id.contains_key(&id) {
+                if let Some(old) = previous.get(&id).filter(|old| !Arc::ptr_eq(old, singer)) {
+                    self.mark_replaced(old, singer);
+                }
                 by_id.insert(id, singer.clone());
                 singers.push(singer.clone());
             }
@@ -132,15 +164,9 @@ impl SingerManager {
         for group in groups.values_mut() {
             group.sort_by_cached_key(|s| localized_name(s.as_ref(), &language));
         }
-        let old_singers: Vec<SingerRef> = self.singers.read().values().cloned().collect();
         *self.singers.write() = by_id;
         *self.singer_groups.write() = groups;
-        for old in old_singers {
-            if let Some(classic) = old.as_any().downcast_ref::<ClassicSinger>() {
-                classic.set_reload_scheduler(None);
-            }
-        }
-        log::info!("Search all singers: {:?}", started.elapsed());
+        log::info!("Search all singers: {:?} ({reused} unchanged, {} loaded)", started.elapsed(), found.len() - reused);
 
         let mut duplicates: Vec<(String, Vec<&SingerRef>)> = Vec::new();
         for singer in &found {
@@ -159,13 +185,25 @@ impl SingerManager {
         }
     }
 
-    /// C# `ClassicSingerLoader.FindAllSingers`. Types without a registered factory load as classic singers.
-    fn find_classic_singers(&'static self, singers_paths: &[PathBuf]) -> Vec<SingerRef> {
+    /// C# `ClassicSingerLoader.FindAllSingerFiles` and `LoadSinger`. Types without a registered
+    /// factory load as classic singers. Also returns how many singers were reused.
+    fn find_classic_singers(&'static self, singers_paths: &[PathBuf], by_location: &HashMap<String, SingerRef>) -> (Vec<SingerRef>, usize) {
         let factories = self.registry.read().factories.clone();
         let scheduler: ReloadScheduler = Arc::new(|singer| SingerManager::inst().schedule_reload(singer));
         let mut singers = Vec::new();
+        let mut reused = 0;
         for path in singers_paths {
-            for voicebank in VoicebankLoader::new(path).search_all() {
+            let loader = VoicebankLoader::new(path);
+            for file in loader.find_character_files() {
+                let location = text::dir_of(&file);
+                if let Some(existing) = try_reuse(by_location, &location) {
+                    singers.push(existing);
+                    reused += 1;
+                    continue;
+                }
+                let Some(voicebank) = loader.load_info_at(&file) else {
+                    continue;
+                };
                 let singer = match factories.get(&voicebank.singer_type) {
                     Some(factory) => factory(voicebank),
                     None => {
@@ -174,10 +212,35 @@ impl SingerManager {
                         classic as SingerRef
                     }
                 };
+                singer.set_fingerprint(&voicebank_fingerprint::compute(&location).unwrap_or_default());
                 singers.push(singer);
             }
         }
-        singers
+        (singers, reused)
+    }
+
+    fn mark_replaced(&self, existing: &SingerRef, candidate: &SingerRef) {
+        if !existing.found() || !candidate.found() || existing.fingerprint().is_empty() || candidate.fingerprint().is_empty() {
+            return;
+        }
+        let mut replacements = self.replacements.lock();
+        replacements.retain(|(old, _)| old.strong_count() > 0 && !std::ptr::addr_eq(old.as_ptr(), Arc::as_ptr(existing)));
+        replacements.push((Arc::downgrade(existing), candidate.clone()));
+    }
+
+    /// C# `USinger.IsOutdated`: a newer version of `singer` was found by a later search.
+    pub fn is_outdated(&self, singer: &SingerRef) -> bool {
+        singer.found() && self.get_replacement(singer).is_some_and(|latest| latest.found())
+    }
+
+    pub fn get_replacement(&self, singer: &SingerRef) -> Option<SingerRef> {
+        let replacements = self.replacements.lock();
+        replacements.iter().find(|(old, _)| std::ptr::addr_eq(old.as_ptr(), Arc::as_ptr(singer))).map(|(_, latest)| latest.clone())
+    }
+
+    /// C# `USinger.GetLatestVersion`.
+    pub fn latest_version(&self, singer: &SingerRef) -> SingerRef {
+        self.get_replacement(singer).unwrap_or_else(|| singer.clone())
     }
 
     pub fn get_singer(&self, name: &str) -> Option<SingerRef> {
@@ -243,5 +306,107 @@ impl SingerManager {
             }
         }
         *used = in_use;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::any::Any;
+
+    struct TestSinger {
+        found: bool,
+        fingerprint: Mutex<String>,
+    }
+
+    impl Singer for TestSinger {
+        fn id(&self) -> String {
+            "test".into()
+        }
+        fn name(&self) -> String {
+            "test".into()
+        }
+        fn singer_type(&self) -> USingerType {
+            USingerType::Classic
+        }
+        fn found(&self) -> bool {
+            self.found
+        }
+        fn loaded(&self) -> bool {
+            true
+        }
+        fn fingerprint(&self) -> String {
+            self.fingerprint.lock().clone()
+        }
+        fn set_fingerprint(&self, fingerprint: &str) {
+            *self.fingerprint.lock() = fingerprint.into();
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    fn singer(found: bool, fingerprint: &str) -> SingerRef {
+        Arc::new(TestSinger { found, fingerprint: Mutex::new(fingerprint.into()) })
+    }
+
+    #[test]
+    fn a_replaced_singer_is_outdated() {
+        let manager = SingerManager::new();
+        let old = singer(true, "1");
+        let new = singer(true, "2");
+
+        manager.mark_replaced(&old, &new);
+
+        assert!(manager.is_outdated(&old));
+        assert!(Arc::ptr_eq(&manager.latest_version(&old), &new));
+        assert!(!manager.is_outdated(&new));
+        assert!(Arc::ptr_eq(&manager.latest_version(&new), &new));
+    }
+
+    #[test]
+    fn singers_without_fingerprints_are_not_replaced() {
+        let manager = SingerManager::new();
+        let old = singer(true, "");
+        let missing = singer(false, "1");
+        let new = singer(true, "2");
+
+        manager.mark_replaced(&old, &new);
+        manager.mark_replaced(&missing, &new);
+
+        assert!(manager.get_replacement(&old).is_none());
+        assert!(manager.get_replacement(&missing).is_none());
+        assert!(!manager.is_outdated(&missing));
+    }
+
+    #[test]
+    fn a_later_replacement_overrides_and_dropped_singers_are_forgotten() {
+        let manager = SingerManager::new();
+        let old = singer(true, "1");
+        let dropped = singer(true, "1");
+        let (second, third) = (singer(true, "2"), singer(true, "3"));
+        manager.mark_replaced(&dropped, &second);
+        drop(dropped);
+
+        manager.mark_replaced(&old, &second);
+        manager.mark_replaced(&old, &third);
+
+        assert!(Arc::ptr_eq(&manager.latest_version(&old), &third));
+        assert_eq!(manager.replacements.lock().len(), 1);
+    }
+
+    #[test]
+    fn unchanged_voicebanks_are_reused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("character.txt"), "name=a\n").unwrap();
+        let existing = singer(true, &voicebank_fingerprint::compute(dir.path()).unwrap());
+        let by_location = HashMap::from([(dir.path().to_string_lossy().to_lowercase(), existing.clone())]);
+
+        assert!(Arc::ptr_eq(&try_reuse(&by_location, dir.path()).unwrap(), &existing));
+
+        std::fs::write(dir.path().join("oto.ini"), "a.wav=a,0,0,0,0,0\n").unwrap();
+        assert!(try_reuse(&by_location, dir.path()).is_none());
+        existing.set_fingerprint("");
+        assert!(try_reuse(&by_location, dir.path()).is_none());
     }
 }
