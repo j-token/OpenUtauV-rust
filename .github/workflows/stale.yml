@@ -5,9 +5,9 @@
 # https://github.com/actions/stale
 name: Mark stale issues and pull requests
 
+# OpenUtauV-rust: manual only, so issues here are not closed by the UtauV schedule.
 on:
-  schedule:
-  - cron: '30 1 * * *'
+  workflow_dispatch:
 
 jobs:
   stale:
