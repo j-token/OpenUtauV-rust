@@ -19,6 +19,7 @@ pub mod german;
 pub mod italian;
 pub mod ko_to_ja;
 pub mod korean_cbnn;
+pub mod korean_cplusv;
 pub mod korean_cv;
 pub mod korean_cvc;
 pub mod korean_cvccv;
@@ -172,6 +173,14 @@ pub fn builtin_factories() -> Vec<PhonemizerFactory> {
         factory("KoreanVCVPhonemizer", "Korean VCV Phonemizer", "KO VCV", "ldc", "KO", || {
             Box::new(korean_vcv::KoreanVcvPhonemizer::default())
         }),
+        PhonemizerFactory::new(
+            "OpenUtau.Plugin.KoreanCplusV.KoreanCVPhonemizer",
+            "Korean C+V Phonemizer",
+            "KO C+V",
+            "SODAsoo",
+            "KO",
+            || Box::new(korean_cplusv::KoreanCPlusVPhonemizer::default()),
+        ),
         factory("KOtoJAPhonemizer", "KO to JA Phonemizer", "KO to JA", "Lotte V", "KO", || {
             Box::new(ko_to_ja::KoToJaPhonemizer::default())
         }),

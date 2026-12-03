@@ -151,6 +151,7 @@ fn korean_factories_use_csharp_attributes() {
         ("OpenUtau.Plugin.Builtin.KoreanCVVCPhonemizer", "Korean CVVC Phonemizer", "KO CVVC", "RYUUSEI & EX3"),
         ("OpenUtau.Plugin.Builtin.KoreanCVCCVPhonemizer", "Korean CVCCV Phonemizer", "KO CVCCV", "RYUUSEI"),
         ("OpenUtau.Plugin.Builtin.KoreanVCVPhonemizer", "Korean VCV Phonemizer", "KO VCV", "ldc"),
+        ("OpenUtau.Plugin.KoreanCplusV.KoreanCVPhonemizer", "Korean C+V Phonemizer", "KO C+V", "SODAsoo"),
         ("OpenUtau.Plugin.Builtin.KOtoJAPhonemizer", "KO to JA Phonemizer", "KO to JA", "Lotte V"),
     ];
     let expected: Vec<(String, String, String, String)> =

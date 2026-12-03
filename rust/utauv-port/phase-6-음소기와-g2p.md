@@ -100,9 +100,17 @@ Refined음소기.처리(노트들, 가수):
 - `phonemizer/refined.rs`: `DiffSingerRefinedPhonemizer.cs`의 모델 파이프라인과 유일한 하위 클래스 Brapa(`DiffSingerRefTestPhonemizer`, `DIFFS BRAPA`, `PT`, `HAI-D`)를 옮겨 등록했다. C#과 같게 `dsdur/dsconfig.yaml`이 있을 때만 `dsdur`를 루트로 쓰고, 첫 사전만 읽으며 깨진 사전은 로그만 남긴다. 설정·언어 ID·음소 목록·모델 로드 실패도 로그만 남기고 음소기는 모델 없이 남는다(`phonemes` 키가 없으면 C#처럼 오류). 언어 접두사는 `use_lang_id`일 때만 붙이고, 앞 패딩은 Auto SP와 무관하게 500ms, `word_dur`는 `framesBetweenTickPos`처럼 위치별로 버린 뒤 뺀다. 결과는 단어별 `EditPhonemesForWord`(다음 단어의 편집 전 음소 참조), 시간 결과의 `EditTimedPhonemes` 두 단계로 편집하고, 찾지 못한 단어는 결과에 넣지 않는다. `lang_code`에 `pt`를 추가했다.
 - 테스트: 등록 목록, 속성, `lang_code`, Spanish+ 결과 재작성, 루트 경로 선택, `framesBetweenTickPos` 버림, 깨진 사전, 언어 접두사, 단어 분할 오류 메시지. 모델 실행 경로는 시험용 보이스뱅크가 없어 검증하지 못했다.
 
+### 끝난 것 (Korean C+V)
+
+- `builtin/korean_cplusv.rs`: UtauV의 `KoreanCPlusVPhonemizer.cs`(`OpenUtau.Plugin.KoreanCplusV.KoreanCVPhonemizer`, `Korean C+V Phonemizer`, `KO C+V`, `SODAsoo`, `KO`)를 옮겨 `builtin_factories`에 등록했다. 팩토리 id는 C# 전체 형식 이름이라 `OpenUtau.Plugin.Builtin.` 접두사가 아니다.
+- `KoreanPhonemizer` 래퍼 위에 `BaseKoreanPhonemizer.Process` 순서(발음 힌트 → 로마자 변환 → `ConvertPhonemes`)를 직접 구현했다. `GenerateEndSound`가 `ConvertPhonemes`와 같아 한글 여부와 무관하게 같은 경로다. 이웃 노트의 발음 힌트를 문맥으로 쓰는 `GetNoteText`를 따르려고 공용 `base_korean_process`(이웃을 가사 문자열로만 넘김)는 쓰지 않았다. 싱어가 없어도 발음 힌트가 없으면 C#처럼 동작한다.
+- 자체 음운 규칙(연음, ㅎ 축약·탈락, 비음화, 유음화, ㄹ→ㄴ, 경음화), 음절 분할 타이밍, 이중모음 폴백(전체 → 반모음+주모음 → 단모음+주모음 → 전체 첫 후보)과 `TryGetMappedOto` 조회 순서를 C#과 같게 옮겼다.
+- `kr-CpV-dict.yaml`: 싱어가 Found·Loaded이고 위치가 있으면 싱어 폴더에 C# 기본 내용(BOM 없는 UTF-8)으로 만들고, 정적 캐시를 경로·수정 시각으로 비교해 바뀌면 다시 읽는다. C#의 줄 단위 파서(인라인 `#` 주석, 따옴표, `[ , ]` 토큰), 단어 전체 키와 앞뒤 노트를 붙인 문맥 키(앞+현재+뒤, 앞+현재, 현재+뒤)를 같게 옮겼다. 파일을 만들 수 없으면 C#처럼 오류로 끝난다.
+- 테스트: 등록 속성, 한 노트 여러 음절 위치, 노트 간 음운 규칙, 이웃 발음 힌트 문맥, 이중모음 폴백 4종, 사전 자동 생성·문맥 키, 수정 시각 변경 시 다시 읽기(BOM·CRLF·주석), 토큰 → 음절 변환. 기대값은 C# 코드에서 직접 읽은 값이다.
+
 ### 남은 것
 
-- **Plugin.Builtin:** UtauV가 직접 만든 `KoreanCPlusVPhonemizer.cs`(1167줄, `Korean C+V Phonemizer`, `KO C+V`, `SODAsoo`)는 아직 옮기지 않았다. 자체 음운 규칙, 싱어 폴더에 `kr-CpV-dict.yaml`을 만들고 수정 시각으로 다시 읽는 발음 사전, 이중모음 폴백이 있어 별도 작업 규모다. `korean_*.rs` 패턴(BaseKoreanPhonemizer 포트)을 따라 옮기면 된다. `SyllableBasedPhonemizer.cs`의 보이스 컬러별 `ValidateAlias`/`HasOto` 폴백(#2014, `fix c+v`)도 옮기지 않았다. SBP 차이에는 원본이 더 새로운 부분(YAML 감시, 재색인)이 섞여 있어 줄 단위로 가려야 한다.
+- **Plugin.Builtin:** `SyllableBasedPhonemizer.cs`의 보이스 컬러별 `ValidateAlias`/`HasOto` 폴백(#2014, `fix c+v`)도 옮기지 않았다. SBP 차이에는 원본이 더 새로운 부분(YAML 감시, 재색인)이 섞여 있어 줄 단위로 가려야 한다.
 - Refined C#은 `phonemeSymbols`와 치환 사전을 싱어가 바뀌어도 비우지 않는다(이전 싱어 값이 남음). Rust는 싱어마다 새로 만든다.
 - **원본이 더 새로운 차이(B-01 결정 필요):** ArpasingPlus, EnXSampa, SpanishVCCV, njokis 템플릿, Vietnamese, `DiffSingerG2pPhonemizer`의 접두사 선택, Japanese `ん`→`N`은 UtauV가 고친 것이 아니라 UtauV에 없는 원본 수정이다. Rust는 원본 쪽을 유지했다.
 - French CVVC/VCCV, Italian 차이는 공백뿐이고, EnunuOnnx HTS는 Rust에 Enunu가 없어 해당 없음.
