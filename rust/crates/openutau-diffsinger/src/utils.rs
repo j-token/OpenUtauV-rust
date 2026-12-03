@@ -528,6 +528,16 @@ pub fn phoneme_language(phoneme: &str) -> &str {
     }
 }
 
+/// C# `RetakeHash`: changes when any note of the phrase is retaken, so that variance results
+/// cached before a retake are not reused.
+pub fn retake_hash(phrase: &RenderPhrase) -> i32 {
+    retake_hash_of(phrase.notes.iter().map(|note| note.diff_singer_retake))
+}
+
+fn retake_hash_of(retakes: impl IntoIterator<Item = i32>) -> i32 {
+    retakes.into_iter().fold(17i32, |hash, retake| hash.wrapping_mul(31).wrapping_add(retake))
+}
+
 /// `File.ReadAllText(path, Encoding.UTF8)`: a UTF-8 byte order mark is dropped.
 pub fn read_utf8(path: &Path) -> anyhow::Result<String> {
     let bytes = std::fs::read(path).with_context(|| format!("Could not find file '{}'.", path.display()))?;
@@ -564,6 +574,16 @@ pub fn voice_color_subbank(abbr: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retake_hash_matches_csharp() {
+        assert_eq!(retake_hash_of([]), 17);
+        assert_eq!(retake_hash_of([0, 0]), 16337);
+        assert_eq!(retake_hash_of([0, 1]), 16338);
+        assert_eq!(retake_hash_of([1, 0]), 16368);
+        // C# `unchecked`: 17 * 31^7 + 5 wraps around.
+        assert_eq!(retake_hash_of([0, 0, 0, 0, 0, 0, 5]), -436_995_372);
+    }
 
     fn segment(phoneme: &str, phone_index: Option<usize>) -> Segment {
         Segment { phoneme: phoneme.into(), duration_ms: 0.0, phone_index }

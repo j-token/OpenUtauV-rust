@@ -11,6 +11,7 @@ use ort::value::{DynValue, TensorElementType};
 #[derive(Clone, Debug, PartialEq)]
 pub enum TensorData {
     Float(Vec<f32>),
+    Int32(Vec<i32>),
     Int64(Vec<i64>),
     Bool(Vec<bool>),
 }
@@ -19,6 +20,7 @@ impl TensorData {
     pub fn len(&self) -> usize {
         match self {
             TensorData::Float(values) => values.len(),
+            TensorData::Int32(values) => values.len(),
             TensorData::Int64(values) => values.len(),
             TensorData::Bool(values) => values.len(),
         }
@@ -64,6 +66,10 @@ impl NamedTensor {
 
     pub fn int64_scalar(name: &str, value: i64) -> Self {
         Self::int64(name, &[1], vec![value])
+    }
+
+    pub fn int32_scalar(name: &str, value: i32) -> Self {
+        NamedTensor { name: name.into(), shape: vec![1], data: TensorData::Int32(vec![value]) }
     }
 
     pub fn as_float(&self) -> anyhow::Result<&[f32]> {
@@ -142,6 +148,7 @@ fn to_ort(tensor: &NamedTensor) -> anyhow::Result<SessionInputValue<'static>> {
     let shape: Vec<usize> = tensor.shape.iter().map(|&d| d as usize).collect();
     let value = match &tensor.data {
         TensorData::Float(values) => onnx::tensor(&shape, values.clone())?,
+        TensorData::Int32(values) => onnx::tensor(&shape, values.clone())?,
         TensorData::Int64(values) => onnx::tensor(&shape, values.clone())?,
         TensorData::Bool(values) => onnx::tensor(&shape, values.clone())?,
     };
@@ -153,6 +160,7 @@ fn from_ort(name: &str, value: &DynValue) -> anyhow::Result<NamedTensor> {
     let shape = value.dtype().tensor_shape().map(|shape| shape.to_vec()).unwrap_or_default();
     let data = match element_type {
         TensorElementType::Float32 => TensorData::Float(onnx::extract(value)?),
+        TensorElementType::Int32 => TensorData::Int32(onnx::extract(value)?),
         TensorElementType::Int64 => TensorData::Int64(onnx::extract(value)?),
         TensorElementType::Bool => TensorData::Bool(onnx::extract(value)?),
         other => bail!("Unsupported output type {other:?} of \"{name}\"."),

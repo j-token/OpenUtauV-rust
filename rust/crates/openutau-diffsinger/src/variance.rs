@@ -100,6 +100,10 @@ impl DsVariance {
             // A retake-able frame-level condition, like the pitch.
             inputs.push(embed);
         }
+        // Only part of cache keys: the model has no seed input, but a retake must not reuse
+        // tensors predicted before it.
+        let retake = NamedTensor::int32_scalar("diffsinger_retake", utils::retake_hash(phrase));
+        patch_key_inputs.push(retake.clone());
 
         let (tensor_cache, local_pitch_patch) = {
             let prefs = preferences::get();
@@ -111,7 +115,8 @@ impl DsVariance {
         });
         // The final pipeline result is cached apart from raw predictor outputs.
         let mut result_cache_inputs = inputs.clone();
-        result_cache_inputs.push(NamedTensor::int64_scalar("result_cache_version", 1));
+        result_cache_inputs.push(NamedTensor::int64_scalar("result_cache_version", 2));
+        result_cache_inputs.push(retake);
         let result_cache = tensor_cache.then(|| DiffSingerCache::new(self.variance_hash, &result_cache_inputs));
         let cached_outputs = match &result_cache {
             Some(cache) => cache.load()?,

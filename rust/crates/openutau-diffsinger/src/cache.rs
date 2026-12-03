@@ -14,6 +14,7 @@ const FORMAT_HEADER: &str = "TENSORCACHE";
 
 /// ONNX `TensorElementType` codes.
 const ELEMENT_FLOAT: i32 = 1;
+const ELEMENT_INT32: i32 = 6;
 const ELEMENT_INT64: i32 = 7;
 const ELEMENT_BOOL: i32 = 9;
 
@@ -111,6 +112,7 @@ fn serialize(bytes: &mut Vec<u8>, tensor: &NamedTensor) {
     write_string(bytes, &tensor.name);
     let element_type = match tensor.data {
         TensorData::Float(_) => ELEMENT_FLOAT,
+        TensorData::Int32(_) => ELEMENT_INT32,
         TensorData::Int64(_) => ELEMENT_INT64,
         TensorData::Bool(_) => ELEMENT_BOOL,
     };
@@ -122,6 +124,7 @@ fn serialize(bytes: &mut Vec<u8>, tensor: &NamedTensor) {
     bytes.extend((tensor.data.len() as i32).to_le_bytes());
     match &tensor.data {
         TensorData::Float(values) => values.iter().for_each(|v| bytes.extend(v.to_le_bytes())),
+        TensorData::Int32(values) => values.iter().for_each(|v| bytes.extend(v.to_le_bytes())),
         TensorData::Int64(values) => values.iter().for_each(|v| bytes.extend(v.to_le_bytes())),
         TensorData::Bool(values) => bytes.extend(values.iter().map(|&v| v as u8)),
     }
@@ -151,6 +154,7 @@ fn read_tensor(reader: &mut Reader) -> anyhow::Result<NamedTensor> {
     let size = usize::try_from(reader.i32()?)?;
     let data = match element_type {
         ELEMENT_FLOAT => TensorData::Float(reader.take(size * 4)?.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()),
+        ELEMENT_INT32 => TensorData::Int32(reader.take(size * 4)?.chunks_exact(4).map(|c| i32::from_le_bytes(c.try_into().unwrap())).collect()),
         ELEMENT_INT64 => TensorData::Int64(reader.take(size * 8)?.chunks_exact(8).map(|c| i64::from_le_bytes(c.try_into().unwrap())).collect()),
         ELEMENT_BOOL => TensorData::Bool(reader.take(size)?.iter().map(|&b| b != 0).collect()),
         other => bail!("[TensorCache] Unsupported tensor element type: {other}."),
@@ -217,5 +221,24 @@ mod tests {
 
         assert_eq!(&bytes[..2], &[0xc8, 0x01]);
         assert_eq!(bytes.len(), 202);
+    }
+
+    #[test]
+    fn int32_tensors_are_written_as_onnx_int32_and_read_back() {
+        let tensor = NamedTensor::int32_scalar("r", -2);
+        let mut bytes = Vec::new();
+
+        serialize(&mut bytes, &tensor);
+
+        assert_eq!(bytes, [&[1u8, b'r'][..], &6i32.to_le_bytes(), &1i32.to_le_bytes(), &1i32.to_le_bytes(), &1i32.to_le_bytes(), &(-2i32).to_le_bytes()].concat());
+        assert_eq!(read_tensor(&mut Reader { bytes: &bytes, position: 0 }).unwrap(), tensor);
+    }
+
+    #[test]
+    fn a_retake_changes_the_cache_hash() {
+        let inputs = |retake| vec![NamedTensor::int64_scalar("steps", 10), NamedTensor::int32_scalar("diffsinger_retake", retake)];
+
+        assert_eq!(DiffSingerCache::new(1, &inputs(17)).hash(), DiffSingerCache::new(1, &inputs(17)).hash());
+        assert_ne!(DiffSingerCache::new(1, &inputs(17)).hash(), DiffSingerCache::new(1, &inputs(18)).hash());
     }
 }
