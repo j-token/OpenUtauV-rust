@@ -31,7 +31,7 @@ use views::main_window::MainWindow;
 /// Opens the project given on the command line, like the original.
 fn initial_project() -> Option<UProject> {
     let path = std::env::args().nth(1)?;
-    match document::read_project(&[PathBuf::from(&path)]) {
+    match document::read_project(&[PathBuf::from(&path)], None) {
         Ok(project) => Some(project),
         Err(e) => {
             log::error!("Failed to open {path}: {e:#}");

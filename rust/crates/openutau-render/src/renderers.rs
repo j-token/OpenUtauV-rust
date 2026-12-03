@@ -21,6 +21,8 @@ pub const ENUNU: &str = "ENUNU";
 pub const VOGEN: &str = "VOGEN";
 pub const DIFFSINGER: &str = "DIFFSINGER";
 pub const VOICEVOX: &str = "VOICEVOX";
+pub const NEUTRINO: &str = "NEUTRINO";
+pub const COEIROINK: &str = "COEIROINK";
 
 const CLASSIC_RENDERERS: [&str; 3] = [WORLDLINE_R, WORLDLINE_R11, CLASSIC];
 
@@ -31,7 +33,8 @@ pub fn supported_renderers(singer_type: USingerType) -> &'static [&'static str] 
         USingerType::Vogen => &[VOGEN],
         USingerType::DiffSinger => &[DIFFSINGER],
         USingerType::Voicevox => &[VOICEVOX],
-        USingerType::Neutrino | USingerType::Coeiroink => &[],
+        USingerType::Neutrino => &[NEUTRINO],
+        USingerType::Coeiroink => &[COEIROINK],
     }
 }
 

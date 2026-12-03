@@ -12,7 +12,6 @@ use gpui::{
     MouseMoveEvent, PathPromptOptions, ScrollHandle, SharedString, Window,
 };
 use openutau_audio::audio::AudioOutputDevice;
-use openutau_classic::singer_manager::SingerManager;
 use openutau_core::util::path_manager::PathManager;
 use openutau_core::util::preferences::{self, SerializablePreferences};
 
@@ -1204,7 +1203,7 @@ impl PreferencesDialog {
         });
         let refresh = self.action_button("refresh-singers", "singers.refresh", cx, |this, window, cx| {
             let on_singers_refreshed = this.on_singers_refreshed.clone();
-            let search = cx.background_spawn(async { SingerManager::inst().search_all_singers() });
+            let search = cx.background_spawn(async { crate::document::search_all_singers() });
             let owner = window.window_handle();
             let look = this.look.clone();
             cx.spawn(async move |_, cx| {

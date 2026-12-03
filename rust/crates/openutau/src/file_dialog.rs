@@ -13,7 +13,7 @@ pub struct FileType {
 }
 
 pub const PROJECT_FILES: FileType =
-    FileType { name: "Project Files", extensions: &["ustx", "vsqx", "ust", "mid", "midi", "ufdata", "musicxml", "svp"] };
+    FileType { name: "Project Files", extensions: &["ustx", "vsqx", "ust", "mid", "midi", "ufdata", "musicxml", "svp", "tssln", "ccs"] };
 pub const USTX: FileType = FileType { name: "USTX", extensions: &["ustx"] };
 pub const VSQX: FileType = FileType { name: "VSQX", extensions: &["vsqx"] };
 pub const UST: FileType = FileType { name: "UST", extensions: &["ust"] };
@@ -21,6 +21,8 @@ pub const MIDI: FileType = FileType { name: "MIDI", extensions: &["mid", "midi"]
 pub const UFDATA: FileType = FileType { name: "UFDATA", extensions: &["ufdata"] };
 pub const MUSICXML: FileType = FileType { name: "MUSICXML", extensions: &["musicxml"] };
 pub const SVP: FileType = FileType { name: "SVP", extensions: &["svp"] };
+pub const TSSLN: FileType = FileType { name: "TSSLN", extensions: &["tssln"] };
+pub const CCS: FileType = FileType { name: "CCS", extensions: &["ccs"] };
 pub const AUDIO_FILES: FileType = FileType { name: "Audio Files", extensions: &["wav", "mp3", "ogg", "opus", "flac", "m4a"] };
 pub const DS: FileType = FileType { name: "DS", extensions: &["ds"] };
 pub const WAV: FileType = FileType { name: "WAV", extensions: &["wav"] };

@@ -582,7 +582,9 @@ pub fn suggest_at(text: &str, shape: &'static Shape, line: usize, column: usize)
 fn values_of(source: Option<ValueSource>, shape: &Shape) -> Vec<Suggestion> {
     let plain = |text: &str| Suggestion::Value { text: text.to_string(), description: None };
     match (source, shape) {
-        (Some(ValueSource::SingerTypes), _) => ["utau", "enunu", "diffsinger", "voicevox"].into_iter().map(plain).collect(),
+        (Some(ValueSource::SingerTypes), _) => {
+            ["utau", "enunu", "diffsinger", "voicevox", "neutrino", "coeiroink"].into_iter().map(plain).collect()
+        }
         (Some(ValueSource::Phonemizers), _) => openutau_core::api::phonemizer::all_factories()
             .into_iter()
             .map(|factory| Suggestion::Value { description: Some(factory.to_string()), text: factory.id })

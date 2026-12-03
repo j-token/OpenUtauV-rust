@@ -1,8 +1,10 @@
 //! The main page of MainWindow.axaml: menu bar, playback panel, tracks view and the
 //! pointer and wheel handlers of MainWindow.axaml.cs.
 
+use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -21,6 +23,7 @@ use openutau_doc::commands::{
 };
 use openutau_daw::manager::{DawManager, DawManagerOptions, DocJob, DocumentThread};
 use openutau_doc::{DocManager, Notification, UCommand};
+use openutau_formats::svp::SvpImportOptions;
 
 use crate::document::{self, has_range_selection, TrackMixCommand};
 use crate::file_dialog;
@@ -214,6 +217,8 @@ pub struct MainWindow {
     dark_title_bars: Option<bool>,
     /// `DawManager.Inst`, created when the DAW integration dialog first opens.
     daw: Option<Arc<DawManager>>,
+    /// The options `SvpImportDialog` edits, kept for the next SVP import.
+    svp_import_options: Rc<RefCell<SvpImportOptions>>,
     daw_document_jobs: futures::channel::mpsc::UnboundedSender<DocJob>,
     _daw_document_jobs: Task<()>,
     _phonemizer_results: Task<()>,
@@ -363,6 +368,7 @@ impl MainWindow {
             hover_cursor: None,
             dark_title_bars: None,
             daw: None,
+            svp_import_options: Rc::default(),
             daw_document_jobs,
             _daw_document_jobs: daw_jobs_runner,
             _phonemizer_results: phonemizer_results,
@@ -897,7 +903,7 @@ impl MainWindow {
             }
             FooterButton::Clear => self.select_singer(None),
             FooterButton::Refresh => {
-                openutau_classic::singer_manager::SingerManager::inst().search_all_singers();
+                document::search_all_singers();
                 self.doc.notify(Notification::SingersRefreshed { singer: None });
                 if let Some(flyout) = self.singer_flyout.as_mut() {
                     flyout.rebuild();
@@ -2100,17 +2106,46 @@ impl MainWindow {
 
     /// `OnMenuImportTracks`.
     fn import_tracks_from_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use file_dialog::{MIDI, MUSICXML, PROJECT_FILES, SVP, UFDATA, UST, USTX, VSQX};
-        let types = [&PROJECT_FILES, &USTX, &VSQX, &UST, &MIDI, &UFDATA, &MUSICXML, &SVP];
+        use file_dialog::{CCS, MIDI, MUSICXML, PROJECT_FILES, SVP, TSSLN, UFDATA, UST, USTX, VSQX};
+        let types = [&PROJECT_FILES, &USTX, &VSQX, &UST, &MIDI, &UFDATA, &MUSICXML, &SVP, &TSSLN, &CCS];
         let pick = self.open_files_about_project("menu.file.importtracks", &types, window);
         cx.spawn_in(window, async move |this, cx| {
             let files = pick.await;
             if files.is_empty() {
                 return;
             }
-            let _ = this.update_in(cx, |this, window, cx| this.import_project_files(&files, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.ask_svp_import_options(files, window, cx, |this, files, svp_options, window, cx| {
+                    this.import_project_files(&files, svp_options.as_ref(), window, cx)
+                })
+            });
         })
         .detach();
+    }
+
+    /// `AskSvpImportOptions`: with an SVP project among `files`, `then` runs once the options
+    /// dialog is confirmed, and not at all when it is cancelled.
+    fn ask_svp_import_options(
+        &mut self,
+        files: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<PathBuf>, Option<SvpImportOptions>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !document::has_svp(&files) {
+            then(self, files, None, window, cx);
+            return;
+        }
+        let main_window = cx.entity().downgrade();
+        let main_handle = window.window_handle();
+        let on_confirm = Box::new(move |options: SvpImportOptions, _: &mut Window, cx: &mut gpui::App| {
+            cx.defer(move |cx| {
+                let _ = main_handle.update(cx, |_, window, cx| {
+                    let _ = main_window.update(cx, |this, cx| then(this, files, Some(options), window, cx));
+                });
+            });
+        });
+        crate::views::dialogs::svp_import::open(window, cx, self.look(), self.svp_import_options.clone(), on_confirm);
     }
 
     /// `OnMenuImportAudio`.
@@ -2142,8 +2177,14 @@ impl MainWindow {
 
     /// The body of `OnMenuImportTracks` after the picker: tempo is imported into a project
     /// without parts, otherwise the user is asked.
-    fn import_project_files(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        let loaded = match document::read_projects(files) {
+    fn import_project_files(
+        &mut self,
+        files: &[PathBuf],
+        svp_options: Option<&SvpImportOptions>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let loaded = match document::read_projects(files, svp_options) {
             Ok(loaded) if !loaded.is_empty() => loaded,
             Ok(_) => return,
             Err(e) => {
@@ -2422,7 +2463,7 @@ impl MainWindow {
     /// `OnDrop`: project and audio files are imported together; otherwise the first installer
     /// file is installed.
     fn on_drop(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
-        const PROJECT_EXTS: [&str; 8] = ["ustx", "ust", "vsqx", "ufdata", "musicxml", "mid", "midi", "svp"];
+        const PROJECT_EXTS: [&str; 10] = ["ustx", "ust", "vsqx", "ufdata", "musicxml", "mid", "midi", "svp", "tssln", "ccs"];
         const ARCHIVE_EXTS: [&str; 3] = ["zip", "rar", "uar"];
         const AUDIO_EXTS: [&str; 5] = ["mp3", "wav", "ogg", "flac", "m4a"];
         let vogen_ext = openutau_vogen::singer::FILE_EXT.trim_start_matches('.');
@@ -2452,10 +2493,14 @@ impl MainWindow {
             self.welcome = None;
             let projects: Vec<PathBuf> = supported.iter().filter(|f| PROJECT_EXTS.contains(&extension(f).as_str())).cloned().collect();
             let audio: Vec<PathBuf> = supported.iter().filter(|f| AUDIO_EXTS.contains(&extension(f).as_str())).cloned().collect();
-            if !projects.is_empty() {
-                self.import_project_files(&projects, window, cx);
+            if projects.is_empty() {
+                self.import_audio_files(&audio, window, cx);
+            } else {
+                self.ask_svp_import_options(projects, window, cx, move |this, projects, svp_options, window, cx| {
+                    this.import_project_files(&projects, svp_options.as_ref(), window, cx);
+                    this.import_audio_files(&audio, window, cx);
+                });
             }
-            self.import_audio_files(&audio, window, cx);
             return;
         }
         let file = first_supported.clone();
@@ -2581,11 +2626,11 @@ impl MainWindow {
     }
 
     fn try_load_file(&mut self, path: &Path) -> anyhow::Result<()> {
-        self.try_load_files(&[path.to_path_buf()])
+        self.try_load_files(&[path.to_path_buf()], None)
     }
 
-    fn try_load_files(&mut self, files: &[PathBuf]) -> anyhow::Result<()> {
-        let project = document::read_project(files)?;
+    fn try_load_files(&mut self, files: &[PathBuf], svp_options: Option<&SvpImportOptions>) -> anyhow::Result<()> {
+        let project = document::read_project(files, svp_options)?;
         self.doc.load_project(project);
         self.on_project_loaded();
         self.doc.notify(Notification::VoiceColorRemapping { track_no: -1, validate: true });
@@ -2656,24 +2701,25 @@ impl MainWindow {
     }
 
     /// The picked files load as one project, as several UST files make one.
-    fn open_picked_files(&mut self, window: &Window, cx: &mut Context<Self>) {
-        use file_dialog::{MIDI, MUSICXML, PROJECT_FILES, SVP, UFDATA, UST, USTX, VSQX};
-        let types = [&PROJECT_FILES, &USTX, &VSQX, &UST, &MIDI, &UFDATA, &MUSICXML, &SVP];
+    fn open_picked_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use file_dialog::{CCS, MIDI, MUSICXML, PROJECT_FILES, SVP, TSSLN, UFDATA, UST, USTX, VSQX};
+        let types = [&PROJECT_FILES, &USTX, &VSQX, &UST, &MIDI, &UFDATA, &MUSICXML, &SVP, &TSSLN, &CCS];
         let pick = self.open_files_about_project("menu.file.open", &types, window);
-        let window = window.window_handle();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let files = pick.await;
             if files.is_empty() {
                 return;
             }
-            let _ = this.update(cx, |this, cx| {
-                if let Err(e) = this.try_load_files(&files) {
-                    let names = files.iter().map(|file| file.display().to_string()).collect::<Vec<_>>().join("\n");
-                    log::error!("Failed to open files {names}: {e:#}");
-                    let message = format!("{}:\n{names}", this.strings.get("errors.failed.openfile"));
-                    this.show_error_later(window, cx, e, message);
-                }
-                cx.notify();
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.ask_svp_import_options(files, window, cx, |this, files, svp_options, window, cx| {
+                    if let Err(e) = this.try_load_files(&files, svp_options.as_ref()) {
+                        let names = files.iter().map(|file| file.display().to_string()).collect::<Vec<_>>().join("\n");
+                        log::error!("Failed to open files {names}: {e:#}");
+                        let message = format!("{}:\n{names}", this.strings.get("errors.failed.openfile"));
+                        this.show_error_later(window.window_handle(), cx, e, message);
+                    }
+                    cx.notify();
+                })
             });
         })
         .detach();
@@ -2785,6 +2831,7 @@ impl MainWindow {
             prefs.recovery_path.clear();
         }
         preferences::save();
+        openutau_neutrino::process::stop_all_servers();
     }
 
     /// `MainWindow`'s constructor and `MainWindowViewModel.Width`/`Height`: the size, position and

@@ -9,6 +9,7 @@ use openutau_core::ustx::{MissingSinger, SingerRef, UPart, UProject, UTrack, UWa
 use openutau_core::util::path_manager::PathManager;
 use openutau_doc::commands::{AddPartCommand, AddTrackCommand};
 use openutau_doc::{DocManager, PhonemizerPaths, UCommand, Waker};
+use openutau_formats::svp::SvpImportOptions;
 use openutau_formats::{formats, ImportEnv};
 
 struct AppImportEnv;
@@ -33,10 +34,22 @@ pub fn register_phonemizers_and_singers() {
         // Replaces the builtin SimpleVoicevoxENtoJA factory under the same id, so it comes after
         // the builtin phonemizers.
         openutau_voicevox::register_all();
-        SingerManager::inst().initialize();
+        openutau_neutrino::register_all();
+        openutau_coeiroink::register_all();
+        search_all_singers();
         // Without it a CLASSIC track keeps no resampler or wavtool and renders silence.
         openutau_core::ustx::set_render_settings_validator(openutau_render::renderers::validate_render_settings);
     });
+}
+
+/// `SingerManager.SearchAllSingers`, first giving COEIROINK folders their character files, as
+/// `VoicebankLoader.FindCharacterFiles` does for each existing singer folder.
+pub fn search_all_singers() {
+    let deep = openutau_core::util::preferences::get().load_deep_folder_singer;
+    for path in PathManager::inst().singers_paths().iter().filter(|path| path.is_dir()) {
+        openutau_coeiroink::ensure_character_files(path, deep);
+    }
+    SingerManager::inst().search_all_singers();
 }
 
 /// Registers phonemizers and singers and starts the phonemizer runner, which calls `waker`
@@ -53,10 +66,15 @@ pub fn new_doc_manager(waker: Waker) -> DocManager {
     doc
 }
 
+/// `AskSvpImportOptions`: whether any of the files is an SVP project.
+pub fn has_svp(files: &[PathBuf]) -> bool {
+    files.iter().any(|file| matches!(formats::detect_project_format(file), Ok(formats::ProjectFormat::Svp)))
+}
+
 /// `Formats.ReadProject` followed by `UProject.AfterLoad`; any supported format is accepted.
-pub fn read_project(files: &[PathBuf]) -> anyhow::Result<UProject> {
+pub fn read_project(files: &[PathBuf], svp_options: Option<&SvpImportOptions>) -> anyhow::Result<UProject> {
     register_phonemizers_and_singers();
-    let Some(mut project) = formats::read_project(files, &AppImportEnv)? else {
+    let Some(mut project) = formats::read_project_with_options(files, &AppImportEnv, svp_options)? else {
         anyhow::bail!("Nothing to load");
     };
     openutau_formats::after_load(&mut project);
@@ -66,9 +84,9 @@ pub fn read_project(files: &[PathBuf]) -> anyhow::Result<UProject> {
 }
 
 /// `Formats.ReadProjects`: each file read on its own, for importing its tracks.
-pub fn read_projects(paths: &[PathBuf]) -> anyhow::Result<Vec<UProject>> {
+pub fn read_projects(paths: &[PathBuf], svp_options: Option<&SvpImportOptions>) -> anyhow::Result<Vec<UProject>> {
     register_phonemizers_and_singers();
-    formats::read_projects(paths, &AppImportEnv)
+    formats::read_projects_with_options(paths, &AppImportEnv, svp_options)
 }
 
 /// `Formats.ImportTracks`. The original edits the project in place and sends a load

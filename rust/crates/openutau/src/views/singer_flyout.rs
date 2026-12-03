@@ -187,8 +187,15 @@ pub fn order_singers(
 }
 
 /// The order of the type filter's chips.
-const TYPE_ORDER: [USingerType; 5] =
-    [USingerType::Classic, USingerType::DiffSinger, USingerType::Enunu, USingerType::Voicevox, USingerType::Vogen];
+const TYPE_ORDER: [USingerType; 7] = [
+    USingerType::Classic,
+    USingerType::DiffSinger,
+    USingerType::Enunu,
+    USingerType::Voicevox,
+    USingerType::Vogen,
+    USingerType::Neutrino,
+    USingerType::Coeiroink,
+];
 
 pub struct Chip {
     pub singer_type: Option<USingerType>,

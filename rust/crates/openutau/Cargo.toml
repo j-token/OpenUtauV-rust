@@ -21,6 +21,8 @@ openutau-diffsinger = { path = "../openutau-diffsinger" }
 openutau-vogen = { path = "../openutau-vogen" }
 openutau-enunu = { path = "../openutau-enunu" }
 openutau-voicevox = { path = "../openutau-voicevox" }
+openutau-neutrino = { path = "../openutau-neutrino" }
+openutau-coeiroink = { path = "../openutau-coeiroink" }
 openutau-render = { path = "../openutau-render" }
 openutau-worldline = { path = "../openutau-worldline" }
 openutau-audio = { path = "../openutau-audio" }

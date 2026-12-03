@@ -29,6 +29,7 @@ pub mod singer_publish;
 pub mod singer_setup;
 pub mod singers;
 pub mod slider_dialog;
+pub mod svp_import;
 pub mod text_box;
 pub mod theme_editor;
 pub mod time_signature;

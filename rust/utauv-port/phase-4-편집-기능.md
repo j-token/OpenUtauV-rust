@@ -118,6 +118,6 @@ AutoPitch는 C#이 1600줄이 넘으므로, 옮기기 전에 C# 코드를 읽고
 |---|---|
 | 하모니 생성(HarmGenEdit 1377줄, 대화상자) | 조성 추정·화음 창·스타일 프로필·성부 배치까지 한 덩어리라 이번 작업 시간 안에 C# 테스트와 맞출 수 없었다 |
 | AutoPitch(1671줄)·AutoPitchLegacy, Ctrl+E·Ctrl+T, 초기화 메뉴의 AutoPitchUnload | 위 문서 규칙대로 단계별 의사코드를 먼저 써야 하는 크기라 이번에 하지 않았다 |
-| 가수 선택 대화상자, 팀 표시, 지문 교체 제안 | 위 두 항목 뒤 순서라 손대지 못했다 |
-| 여러 트랙 일괄 변경, `NumberSlider` 직접 입력 | 같은 이유 |
+| 가수 선택 대화상자, 팀 표시, 지문 교체 제안 | 위 두 항목 뒤 순서라 손대지 못했다. P7 앱 연결 작업에서 다시 봤지만 미뤘다: `SingerSelectorDialog`는 1080×680 창에 엔진 콤보, 검색 상자, 즐겨찾기 토글, 6열 카드 격자, 스탠딩·정보 패널까지 있는 L 규모다. C#은 이 대화상자와 팀(`USinger.Team`) 하위 메뉴를 트랙 헤더의 가수 메뉴(`TrackHeaderViewModel` 463-550행)에서 여는데, Rust는 그 메뉴 없이 가수 플라이아웃만 쓴다. 팀 값은 `openutau-classic`의 `VoicebankConfig`에서 읽어야 하는데 그 crate는 이번 작업 범위 밖이다 |
+| 여러 트랙 일괄 변경, `NumberSlider` 직접 입력 | 같은 이유. P7 앱 연결 작업에서도 SVP 대화상자·립싱크·외부 엔진 연결을 먼저 하느라 하지 않았다 |
 | retake가 실제로 다른 결과를 내는 것 | C#은 `DiffSingerUtils.RetakeHash`를 분산 캐시 키에 넣는다. Rust `openutau-diffsinger`에는 아직 없어서, 지금은 캐시 파일 삭제와 믹스 비우기만 효과가 있다. 그 크레이트는 다른 작업 범위다 |

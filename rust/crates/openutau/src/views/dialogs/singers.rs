@@ -89,7 +89,7 @@ const ENCODINGS: [(&str, &str, &str); 8] = [
     ("Windows-1252", "Western European (Windows)", "windows-1252"),
     ("macintosh", "Western European (Mac)", "macintosh"),
 ];
-const SINGER_TYPES: [&str; 4] = ["utau", "enunu", "diffsinger", "voicevox"];
+const SINGER_TYPES: [&str; 5] = ["utau", "enunu", "diffsinger", "voicevox", "neutrino"];
 
 pub type Notify = Rc<dyn Fn(Notification, &mut App)>;
 pub type PlayFile = Rc<dyn Fn(String, &mut App)>;
@@ -287,7 +287,15 @@ pub fn open(
 /// `SingerManager.Inst.SingerGroups.Values.SelectMany(l => l)`, the groups in type order.
 fn all_singers() -> Vec<SingerRef> {
     let mut groups = SingerManager::inst().singer_groups();
-    [USingerType::Classic, USingerType::Enunu, USingerType::Vogen, USingerType::DiffSinger, USingerType::Voicevox]
+    [
+        USingerType::Classic,
+        USingerType::Enunu,
+        USingerType::Vogen,
+        USingerType::DiffSinger,
+        USingerType::Voicevox,
+        USingerType::Neutrino,
+        USingerType::Coeiroink,
+    ]
         .into_iter()
         .filter_map(|singer_type| groups.remove(&singer_type))
         .flatten()
@@ -730,7 +738,7 @@ impl SingersDialog {
     /// `SingersViewModel.Refresh`: searches the singer folders again and keeps the singer.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let singer_id = self.singer.as_ref().map(|s| s.id());
-        SingerManager::inst().search_all_singers();
+        crate::document::search_all_singers();
         self.singers = all_singers();
         let singer = singer_id
             .and_then(|id| SingerManager::inst().singers().get(&id).cloned())
@@ -1245,7 +1253,7 @@ impl SingersDialog {
             if !sample.is_empty() && Path::new(&sample).is_file() {
                 return Some(sample);
             }
-            if !matches!(singer.singer_type(), USingerType::Classic | USingerType::Voicevox) {
+            if !matches!(singer.singer_type(), USingerType::Classic | USingerType::Voicevox | USingerType::Coeiroink) {
                 return None;
             }
             let mut sounds = Vec::new();
