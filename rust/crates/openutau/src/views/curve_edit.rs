@@ -69,9 +69,8 @@ pub struct CurveSelect {
 }
 
 impl CurveSelect {
-    /// The start snaps only with both the snap and the `DefaultSnapCurve` preference on.
-    pub fn new(vm: &NotesViewModel, resolution: i32, snap_curve: bool, x: f64) -> Self {
-        CurveSelect { start_tick: snapped_tick(vm, resolution, x, vm.is_snap_on && snap_curve), end_tick: None }
+    pub fn new(vm: &NotesViewModel, resolution: i32, x: f64) -> Self {
+        CurveSelect { start_tick: snapped_tick(vm, resolution, x, vm.is_snap_on), end_tick: None }
     }
 
     /// Selects from the start to the pointer, within the open part.
@@ -305,7 +304,7 @@ mod tests {
         let (descriptor, vm) = (dyn_descriptor(), view());
         let part = part_with_curve(vec![], vec![]);
         let mut selection = CurveSelection::default();
-        let mut state = CurveSelect::new(&vm, 480, true, 1800.0);
+        let mut state = CurveSelect::new(&vm, 480, 1800.0);
 
         state.update(&vm, 480, &part, &descriptor, &mut selection, 2500.0);
         assert_eq!((selection.start_point.0, selection.end_point.0), (1800, 1920));

@@ -2942,8 +2942,7 @@ impl PianoRoll {
         if descriptor.kind == UExpressionType::Curve {
             let tool = self.curve_tool;
             if !right && tool == curve_edit::SELECT_TOOL {
-                let snap_curve = preferences::get().default_snap_curve;
-                self.drag = Some(Drag::CurveSelect(curve_edit::CurveSelect::new(&self.vm, project.resolution(), snap_curve, point.0)));
+                self.drag = Some(Drag::CurveSelect(curve_edit::CurveSelect::new(&self.vm, project.resolution(), point.0)));
                 self.update_curve_drag(main, area, point, cx);
                 return;
             }
