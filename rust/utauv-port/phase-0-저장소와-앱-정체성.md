@@ -37,7 +37,7 @@ flowchart LR
 
 ## 구현 순서
 
-1. UtauV 원본 워크플로를 비활성화한다: `build.yml`, `release-cleanup.yml`, `discord-commit-notifications.yml`, `release-to-utauv-repo.yml`, `auto-merge.yml`, `stale.yml`. 파일을 지우지 않는 것은 `utauv` 병합 때 충돌을 피하기 위해서다. 이 저장소에 처음 push할 때는 GitHub가 워크플로를 등록하지 않았으므로, 다음 push 뒤에 다시 확인한다.
+1. UtauV 원본 워크플로를 비활성화한다: `build.yml`, `release-cleanup.yml`, `discord-commit-notifications.yml`, `release-to-utauv-repo.yml`, `auto-merge.yml`, `stale.yml`. 파일을 지우지 않는 것은 `utauv` 병합 때 충돌을 피하기 위해서다. GitHub는 워크플로를 처음 실행될 때 등록하므로, 등록 전에는 비활성화할 수 없다. 2026-12-03에 `discord-commit-notifications.yml`만 등록되어 비활성화했다. 나머지는 등록되는 대로 같은 처리를 하고, `gh api repos/j-token/OpenUtauV-rust/actions/workflows`로 상태를 확인한다. `rust/docs`는 루트 `.gitignore`의 `docs/` 규칙에 걸리므로 이 로드맵은 `rust/utauv-port/`에 둔다.
 2. 창 제목, 정보 대화상자, 업데이터에 흩어진 앱 이름과 저장소 주소를 상수 하나로 모은다.
 3. `UtauV-rust.nsi`를 만든다. 원본과 겹치지 않게 설치 폴더 `UtauV-Rust`, 제거 키, 바로가기 이름을 정한다.
 4. 아이콘을 UtauV 것으로 바꾼다(B-07이 풀린 뒤).

@@ -102,7 +102,7 @@ classDiagram
 무지개가 켜져 있으면 가수 테마보다 우선
 ```
 
-C# axaml 브러시 키를 Rust `Palette` 필드로 옮기는 대응표는 이 단계에서 `rust/docs/utauv-port/theme-keys.md`로 따로 만든다.
+C# axaml 브러시 키를 Rust `Palette` 필드로 옮기는 대응표는 이 단계에서 `rust/utauv-port/theme-keys.md`로 따로 만든다.
 
 ## 구현 순서
 
