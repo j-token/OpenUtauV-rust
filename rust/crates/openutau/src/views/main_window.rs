@@ -379,9 +379,7 @@ impl MainWindow {
                 continue;
             }
             let text = dialog.text(|key| self.strings.try_get(key));
-            let title_version = crate::state::app_version();
-            let assembly_version = title_version.trim_start_matches("OpenUtau v");
-            let details = dialog.details(assembly_version);
+            let details = dialog.details(&crate::state::assembly_version());
             let title = self.strings.get("errors.caption");
             message_box::show(window, cx, self.look(), &text, title, MessageBoxButtons::OkCopy, Some(&details), Box::new(|_, _| {}));
         }
@@ -1118,8 +1116,8 @@ impl MainWindow {
                 let cleared = self.strings.get("progress.cachecleared").to_string();
                 self.transport.clear_cache(&self.doc, clearing, cleared);
             }
-            MenuCommand::Wiki => cx.open_url("https://github.com/stakira/OpenUtau/wiki/Getting-Started"),
-            MenuCommand::ReportIssue => cx.open_url("https://github.com/stakira/OpenUtau/issues"),
+            MenuCommand::Wiki => cx.open_url(&crate::app_info::getting_started_url()),
+            MenuCommand::ReportIssue => cx.open_url(&crate::app_info::issues_url()),
             MenuCommand::LogsLocation => {
                 if let Err(e) = singer_flyout::open_folder(&PathManager::inst().logs_path()) {
                     log::error!("Failed to open the logs folder: {e}");

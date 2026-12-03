@@ -1,15 +1,17 @@
-; Installer for the Rust build. Kept apart from OpenUtau.nsi so it installs next to the C# app
-; instead of over it: its own folder, uninstall key and shortcuts, and no .ustx association.
+; Installer for the Rust build of UtauV. Kept apart from OpenUtau.nsi (the C# UtauV installer) so
+; it installs next to the C# app and next to OpenUtau (Rust) instead of over them: its own folder,
+; uninstall key and shortcuts, and no .ustx association.
 ;
-; makensis -DPRODUCT_VERSION=<version> -DSTAGE_DIR=<folder with OpenUtau.exe> -DVC_REDIST=<vc_redist.x64.exe> -DOUT_FILE=<setup.exe> OpenUtau-rust.nsi
+; makensis -DPRODUCT_VERSION=<version> -DSTAGE_DIR=<folder with UtauV.exe> -DVC_REDIST=<vc_redist.x64.exe> -DOUT_FILE=<setup.exe> UtauV-rust.nsi
 
 Unicode true
 ManifestDPIAware true
 
-!define PRODUCT_NAME "OpenUtau (Rust)"
-!define PRODUCT_DIR_NAME "OpenUtau-Rust"
+!define PRODUCT_NAME "UtauV (Rust)"
+!define PRODUCT_DIR_NAME "UtauV-Rust"
+!define PRODUCT_EXE "UtauV.exe"
 !define PRODUCT_PUBLISHER "j-token"
-!define PRODUCT_WEB_SITE "https://github.com/j-token/OpenUtau-rust"
+!define PRODUCT_WEB_SITE "https://github.com/j-token/OpenUtauV-rust"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_DIR_NAME}"
 !define PRODUCT_UNINST_ROOT_KEY "HKLM"
 
@@ -26,7 +28,7 @@ ManifestDPIAware true
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
-!define MUI_FINISHPAGE_RUN "$INSTDIR\OpenUtau.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -54,11 +56,11 @@ Section "MainSection" SEC01
 SectionEnd
 
 Section -AdditionalIcons
-  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\OpenUtau.exe"
-  CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\OpenUtau.exe"
+  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${PRODUCT_EXE}"
+  CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${PRODUCT_EXE}"
 SectionEnd
 
-; PathManager switches the data folder to Documents\OpenUtau when this file exists, because
+; PathManager switches the data folder to the Documents folder when this file exists, because
 ; Program Files is not writable.
 Section -Post
   FileOpen $9 "$INSTDIR\installed.txt" w
@@ -68,7 +70,7 @@ Section -Post
   WriteUninstaller "$INSTDIR\uninst.exe"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayName" "$(^Name)"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "UninstallString" "$INSTDIR\uninst.exe"
-  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\OpenUtau.exe"
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\${PRODUCT_EXE}"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
@@ -89,7 +91,7 @@ FunctionEnd
 
 ; Deletes only what the installer wrote, so choosing a shared folder as the install folder is safe.
 Section Uninstall
-  Delete "$INSTDIR\OpenUtau.exe"
+  Delete "$INSTDIR\${PRODUCT_EXE}"
   Delete "$INSTDIR\DirectML.dll"
   Delete "$INSTDIR\installed.txt"
   Delete "$INSTDIR\uninst.exe"

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_info;
 mod custom_theme;
 mod document;
 mod file_dialog;
@@ -49,9 +50,9 @@ fn main() {
         let splash = views::splash::open(cx);
         cx.activate(true);
         let initialized = cx.background_executor().spawn(async {
-            log::info!("Initializing OpenUtau.");
+            log::info!("Initializing {}.", app_info::APP_NAME);
             document::register_phonemizers_and_singers();
-            log::info!("Initialized OpenUtau.");
+            log::info!("Initialized {}.", app_info::APP_NAME);
             initial_project()
         });
         cx.spawn(async move |cx| {

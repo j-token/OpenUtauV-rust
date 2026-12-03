@@ -21,10 +21,15 @@ pub mod view_constants {
 }
 use view_constants as vc;
 
-pub fn app_version() -> String {
+/// The four-part assembly version, as .NET prints it.
+pub fn assembly_version() -> String {
     let mut parts = env!("CARGO_PKG_VERSION").split('.').collect::<Vec<_>>();
     parts.resize(4, "0");
-    format!("OpenUtau v{}", parts.join("."))
+    parts.join(".")
+}
+
+pub fn app_version() -> String {
+    format!("{} v{}", crate::app_info::APP_NAME, assembly_version())
 }
 
 /// `MainWindowViewModel.Title`.

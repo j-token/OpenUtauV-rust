@@ -82,13 +82,13 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force stage | Out-Null
-          Copy-Item rust/target/release/OpenUtau.exe stage/
+          Copy-Item rust/target/release/UtauV.exe stage/
           Copy-Item rust/ort-lib/DirectML.dll stage/
           Get-ChildItem stage
 
       - name: Portable zip
         shell: pwsh
-        run: Compress-Archive -Path stage/* -DestinationPath OpenUtau-rust-win-x64-portable.zip
+        run: Compress-Archive -Path stage/* -DestinationPath UtauV-rust-win-x64-portable.zip
 
       - name: Get VC Redist
         shell: pwsh
@@ -105,19 +105,19 @@ jobs:
             "-DPRODUCT_VERSION=${{ steps.version.outputs.version }}" `
             "-DSTAGE_DIR=$PWD\stage" `
             "-DVC_REDIST=$PWD\vc_redist.x64.exe" `
-            "-DOUT_FILE=$PWD\OpenUtau-rust-win-x64-setup.exe" `
-            rust/installer/OpenUtau-rust.nsi
+            "-DOUT_FILE=$PWD\UtauV-rust-win-x64-setup.exe" `
+            rust/installer/UtauV-rust.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenUtau-rust-win-x64-setup
-          path: OpenUtau-rust-win-x64-setup.exe
+          name: UtauV-rust-win-x64-setup
+          path: UtauV-rust-win-x64-setup.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenUtau-rust-win-x64-portable
-          path: OpenUtau-rust-win-x64-portable.zip
+          name: UtauV-rust-win-x64-portable
+          path: UtauV-rust-win-x64-portable.zip
 
   release:
     needs: build
@@ -134,14 +134,16 @@ jobs:
         with:
           tag_name: rust-v${{ needs.build.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: OpenUtau (Rust) ${{ needs.build.outputs.version }}
+          name: UtauV (Rust) ${{ needs.build.outputs.version }}
           prerelease: true
           files: |
-            OpenUtau-rust-win-x64-setup.exe
-            OpenUtau-rust-win-x64-portable.zip
+            UtauV-rust-win-x64-setup.exe
+            UtauV-rust-win-x64-portable.zip
           body: |
+            UtauV(emeraldsingers/UtauV)를 Rust·GPUI로 옮기는 중인 빌드입니다. 아직 UtauV에만 있는 기능 대부분이 빠져 있습니다. 진행 상황은 저장소의 `rust/utauv-port/README.md`를 보세요.
+
             ## 설치
-            - **OpenUtau-rust-win-x64-setup.exe**: 받아서 실행하면 설치됩니다. 시작 메뉴와 바탕 화면에 바로가기가 생기고, 데이터는 `문서\OpenUtau`에 저장됩니다.
-            - **OpenUtau-rust-win-x64-portable.zip**: 설치 없이 원하는 폴더에 풀고 `OpenUtau.exe`를 실행합니다. 데이터는 그 폴더에 저장됩니다. 단, 처음 실행할 때 `문서\OpenUtau`에 기존 OpenUtau 설정이 있으면 그 폴더의 설정·가수·리샘플러를 그대로 씁니다. Visual C++ 재배포 패키지가 없는 PC라면 설치판을 쓰세요.
+            - **UtauV-rust-win-x64-setup.exe**: 받아서 실행하면 설치됩니다. 시작 메뉴와 바탕 화면에 "UtauV (Rust)" 바로가기가 생기고, 데이터는 `문서\OpenUtau`에 저장됩니다.
+            - **UtauV-rust-win-x64-portable.zip**: 설치 없이 원하는 폴더에 풀고 `UtauV.exe`를 실행합니다. 데이터는 그 폴더에 저장됩니다. 단, 처음 실행할 때 `문서\OpenUtau`에 기존 OpenUtau 설정이 있으면 그 폴더의 설정·가수·리샘플러를 그대로 씁니다. Visual C++ 재배포 패키지가 없는 PC라면 설치판을 쓰세요.
 
             Windows 10/11 x64용입니다. 코드 서명이 없어 SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누르세요.

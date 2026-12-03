@@ -171,8 +171,10 @@ fn open_day_file(t: LocalTime) -> Option<File> {
     OpenOptions::new().create(true).append(true).open(path).ok()
 }
 
+/// The app's own binary crate (named after the exe) and the `openutau*` library crates.
 fn is_app_target(target: &str) -> bool {
-    target.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("openutau"))
+    let crate_name = target.split("::").next().unwrap_or(target);
+    crate_name == env!("CARGO_CRATE_NAME") || crate_name.get(..8).is_some_and(|prefix| prefix.eq_ignore_ascii_case("openutau"))
 }
 
 impl log::Log for Logger {
@@ -419,7 +421,8 @@ mod tests {
     #[test]
     fn only_the_apps_crates_are_logged() {
         assert!(is_app_target("openutau_core::util"));
-        assert!(is_app_target("OpenUtau::views::main_window"));
+        assert!(is_app_target("UtauV::views::main_window"));
         assert!(!is_app_target("gpui::window"));
+        assert!(!is_app_target("UtauVoice::other"));
     }
 }

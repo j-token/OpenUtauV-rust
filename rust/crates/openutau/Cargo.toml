@@ -6,7 +6,7 @@ license.workspace = true
 build = "build.rs"
 
 [[bin]]
-name = "OpenUtau"
+name = "UtauV"
 path = "src/main.rs"
 
 [dependencies]

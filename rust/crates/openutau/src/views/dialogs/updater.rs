@@ -1,7 +1,7 @@
 //! `UpdaterDialog`: the logo, the version, the release channel and the update status over
 //! the GitHub and Update buttons.
 //!
-//! The original updates itself from the appcast of the stakira/OpenUtau GitHub releases,
+//! The original updates itself from the appcast of the emeraldsingers/UtauV GitHub releases,
 //! which ship the .NET build. Installing one over this port would replace it, so the check
 //! ends as the original's does when it finds no appcast: "Unable to check update", with
 //! Update disabled.
@@ -176,7 +176,7 @@ impl Render for UpdaterDialog {
             .items_center()
             .child(label(self.status, FONT_SIZE, theme.foreground).font_weight(gpui::FontWeight::BOLD));
 
-        let on_github: ClickHandler = Box::new(|_, _, cx| cx.open_url("https://github.com/stakira/OpenUtau/wiki"));
+        let on_github: ClickHandler = Box::new(|_, _, cx| cx.open_url(&crate::app_info::wiki_url()));
         let buttons = div()
             .my(px(20.0))
             .flex()
