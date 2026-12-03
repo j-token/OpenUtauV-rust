@@ -176,9 +176,15 @@ pub fn set(presets: NotePresets) {
     *CURRENT.write() = Arc::new(presets);
 }
 
-/// Loads presets from disk; a missing file gets the built-in presets and is written back.
-pub fn load(path: &Path) {
-    let presets = match std::fs::read_to_string(path) {
+/// Loads `path`, or OpenUtau's `legacy_path` until `path` is first saved. With neither file the
+/// built-in presets are written to `path`.
+pub fn load(path: &Path, legacy_path: &Path) {
+    set(read(path, legacy_path));
+}
+
+fn read(path: &Path, legacy_path: &Path) -> NotePresets {
+    let source = if path.is_file() { path } else { legacy_path };
+    match std::fs::read_to_string(source) {
         Ok(text) => serde_json::from_str(text.strip_prefix('\u{feff}').unwrap_or(&text)).unwrap_or_else(|e| {
             log::error!("Failed to load note presets: {e}");
             NotePresets::default()
@@ -188,8 +194,7 @@ pub fn load(path: &Path) {
             save_to(path, &presets);
             presets
         }
-    };
-    set(presets);
+    }
 }
 
 pub fn save(path: &Path) {
@@ -197,6 +202,11 @@ pub fn save(path: &Path) {
 }
 
 fn save_to(path: &Path, presets: &NotePresets) {
+    if let Some(dir) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            log::error!("Failed to create {}: {e}", dir.display());
+        }
+    }
     match serde_json::to_string(presets) {
         Ok(text) => {
             if let Err(e) = super::write_utf8_with_bom(path, &text) {
@@ -204,5 +214,33 @@ fn save_to(path: &Path, presets: &NotePresets) {
             }
         }
         Err(e) => log::error!("Failed to serialize note presets: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openutau_presets_are_read_until_note_defaults_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy = dir.path().join("Data").join("notepresets.json");
+        std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        std::fs::write(&legacy, r#"{"DefaultLyric":"la"}"#).unwrap();
+
+        let presets = read(&dir.path().join("note-defaults.json"), &legacy);
+
+        assert_eq!(presets.default_lyric, "la");
+    }
+
+    #[test]
+    fn first_run_writes_builtin_presets_into_a_missing_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Documents").join("UtauV").join("note-defaults.json");
+
+        let presets = read(&path, &dir.path().join("notepresets.json"));
+
+        assert_eq!(presets.portamento_presets.len(), 4);
+        assert!(path.is_file());
     }
 }

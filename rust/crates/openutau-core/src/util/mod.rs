@@ -1,3 +1,4 @@
+pub mod legacy_data_migration;
 pub mod music_math;
 pub mod note_presets;
 pub mod path_manager;

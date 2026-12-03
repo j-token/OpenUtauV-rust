@@ -60,7 +60,7 @@ Section -AdditionalIcons
   CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${PRODUCT_EXE}"
 SectionEnd
 
-; PathManager switches the data folder to the Documents folder when this file exists, because
+; PathManager switches to Documents\UtauV, as the C# installer does, when this file exists, because
 ; Program Files is not writable.
 Section -Post
   FileOpen $9 "$INSTDIR\installed.txt" w

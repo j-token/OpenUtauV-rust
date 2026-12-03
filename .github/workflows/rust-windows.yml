@@ -143,7 +143,7 @@ jobs:
             UtauV(emeraldsingers/UtauV)를 Rust·GPUI로 옮기는 중인 빌드입니다. 아직 UtauV에만 있는 기능 대부분이 빠져 있습니다. 진행 상황은 저장소의 `rust/utauv-port/README.md`를 보세요.
 
             ## 설치
-            - **UtauV-rust-win-x64-setup.exe**: 받아서 실행하면 설치됩니다. 시작 메뉴와 바탕 화면에 "UtauV (Rust)" 바로가기가 생기고, 데이터는 `문서\OpenUtau`에 저장됩니다.
-            - **UtauV-rust-win-x64-portable.zip**: 설치 없이 원하는 폴더에 풀고 `UtauV.exe`를 실행합니다. 데이터는 그 폴더에 저장됩니다. 단, 처음 실행할 때 `문서\OpenUtau`에 기존 OpenUtau 설정이 있으면 그 폴더의 설정·가수·리샘플러를 그대로 씁니다. Visual C++ 재배포 패키지가 없는 PC라면 설치판을 쓰세요.
+            - **UtauV-rust-win-x64-setup.exe**: 받아서 실행하면 설치됩니다. 시작 메뉴와 바탕 화면에 "UtauV (Rust)" 바로가기가 생깁니다. UtauV 설치판과 같은 폴더를 써서, 설정은 `문서\UtauV`, 가수·리샘플러 등은 `문서\UtauV\Data`에 있습니다.
+            - **UtauV-rust-win-x64-portable.zip**: 설치 없이 원하는 폴더에 풀고 `UtauV.exe`를 실행합니다. 데이터는 그 폴더에 저장됩니다. 단, 처음 실행할 때 `문서\UtauV`에 UtauV 설정이 있으면 그 설정·가수·리샘플러를 그대로 씁니다. Visual C++ 재배포 패키지가 없는 PC라면 설치판을 쓰세요.
 
             Windows 10/11 x64용입니다. 코드 서명이 없어 SmartScreen 경고가 뜨면 "추가 정보 → 실행"을 누르세요.

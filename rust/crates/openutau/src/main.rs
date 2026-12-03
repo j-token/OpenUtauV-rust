@@ -40,13 +40,25 @@ fn initial_project() -> Option<UProject> {
     }
 }
 
+/// `SplashWindow.Prepare`: runs before anything reads prefs or note defaults, which it may move.
+fn migrate_legacy_data() {
+    let migration = openutau_core::util::legacy_data_migration::LegacyDataMigration::for_current();
+    if migration.is_needed() {
+        log::info!("Legacy data migration started.");
+        migration.run(|progress| log::info!("Migrating {}/{} {}", progress.done, progress.total, progress.current));
+        log::info!("Legacy data migration finished.");
+    }
+}
+
 /// `SplashWindow.Start`: the singers, phonemizers and the command line project load off the UI
 /// thread behind the splash, then the main window replaces it.
 fn main() {
     logging::init();
+    migrate_legacy_data();
+    logging::apply_preferences();
     Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
         let path_manager = openutau_core::util::path_manager::PathManager::inst();
-        openutau_core::util::note_presets::load(&path_manager.note_presets_file_path());
+        openutau_core::util::note_presets::load(&path_manager.note_presets_file_path(), &path_manager.legacy_note_presets_file_path());
         let splash = views::splash::open(cx);
         cx.activate(true);
         let initialized = cx.background_executor().spawn(async {

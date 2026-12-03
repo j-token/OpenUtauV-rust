@@ -53,8 +53,10 @@ impl ToolsManager {
         let wine_path = preferences::get().wine_path.clone();
         // A file named like a built-in resampler would replace it, so it is skipped.
         let built_in = [WORLDLINE_RESAMPLER, HIFISAMPLER_RESAMPLER];
-        for tool in find_resamplers(&PathManager::inst().resamplers_path(), &wine_path, &built_in) {
-            resamplers.push(Arc::new(ExeResampler::new(&tool, &wine_path)));
+        for base_path in PathManager::inst().resamplers_paths() {
+            for tool in find_resamplers(&base_path, &wine_path, &built_in) {
+                resamplers.push(Arc::new(ExeResampler::new(&tool, &wine_path)));
+            }
         }
         let mut tools = self.tools.write();
         // Resamplers registered by other crates survive a rescan.
