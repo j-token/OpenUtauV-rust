@@ -111,13 +111,43 @@ AutoPitch는 C#이 1600줄이 넘으므로, 옮기기 전에 C# 코드를 읽고
 - 다시 뽑기(`RerollPreservingLocks`): 노트 메뉴 마지막 항목(DiffSinger 파트이고 테이크 잠금이 켜졌을 때). `take_reroll::request` 후 파트 사전 렌더를 알린다.
 - 보존 구간 브러시: 툴바 잠금 토글(DiffSinger 파트에서만 보임), 왼쪽 드래그는 칠하고 오른쪽 드래그는 지운다. 놓을 때 `SetPreservedRangesCommand` 하나로 묶고, 바뀌는 것이 없으면 명령을 만들지 않는다. 보존 구간과 드래그 미리보기를 노트 아래에 그린다.
 - 트랙 헤더 렌더러 표시: 가수가 없거나 불러오지 못했으면 설정과 상관없이 `SINE`(C# `SineRenderer.IsFallbackActive`).
+- 하모니 생성 계산(`openutau-doc/src/editing/harm_gen.rs`): `HarmonyAnalysis.DetectKeys`(Krumhansl 상관, 소프트맥스 신뢰도), 화음 후보·관측·Viterbi(`EstimateChords`), 스타일 프로필 4개, 성부 순서·교차 회피·음역 쪽 제약·비용식(`GenerateHarmonies`), 지속 합창 패드(`GenerateSustainedHarmonies`), 기본 음역·라벨, 멜리스마·밀도 건너뛰기, 타이밍·벨로시티 흔들기(.NET 시드 `Random`). 트랙 추가와 파트 추가를 실행 취소 묶음 하나로 한다. `HarmGenTest.cs`의 단위 테스트 6개와 끝-끝 테스트 4개를 옮겼고, 지속 합창 실행과 실행 취소 테스트를 더했다.
+- AutoPitch 계산(`editing/auto_pitch.rs`, `auto_pitch_lyric.rs`, `mini_json.rs`): 설정 JSON(대소문자 구분, 타입이 틀리면 문서 전체 실패 = System.Text.Json), 어휘 JSON, 틱 격자, 특징 10/12채널·꼬리 프레임·가사 조건(vocab/class/edge/edge_class/class_edge, 쉼 ID), 추론 잡음, 청크 2048 패딩·겹침 평균·`note_idx`·선언된 입력만 넣기, 이동 평균, RDP, 강제 틱, 선택 경계 앵커, 기존 PITD와 병합·검증. 결과는 `MergedSetCurveCommand` 하나(실행 취소 한 번). 모델 캐시와 `AutoPitchUnload`(초기화 메뉴 항목)도 doc에 있다.
+- AutoPitch (legacy)(`editing/auto_pitch_legacy.rs`): `config.json`(없으면 기본값을 써서 만듦, 대소문자 무시), 특징 7개·잡음, 음소 인덱스, 점 5/7개 → 피치 점과 15 ms 뒤 복귀 점, 모델 출력 크기가 설정과 다르면 출력 크기를 따름. 노트별 `SetPitchPointsCommand`를 묶음 하나로 실행한다.
+- ONNX 실행(`openutau-ml/src/autopitch.rs`): `AutoPitchOnnx`(CPU 고정, 입력 이름, 메타데이터 `autopitch_config_json`·`lyric_vocab_json`, `pitd_base_residual`), `AutoPitchLegacyOnnx`(CPU, `phoneme_vocab.yaml`의 `phoneme_to_idx`, `pitch_params`).
+
+AutoPitch 단계(C# `RunAsync` 순서):
+
+```text
+자산 = 캐시 또는 Dependencies/autopitchcurve 에서 로드(모델 없으면 오류 대화상자), 사이드카 설정·어휘 다시 읽기
+노트 = 파트 노트(위치순), 선택이 있으면 범위 = [최소 위치, 최대 끝], 여백 = max(pad_ticks, selection_pad)
+가사조건 = 설정/모델 설정, vocab인데 어휘가 비면 none
+격자 = dt 간격 틱 (여백 포함) → 특징·마스크·가사 ID → 마스크가 모두 0이면 끝
+잡음(설정 시) → 청크 추론(2048 미만은 쉼 프레임으로 채움, 겹침은 평균, NaN은 0)
+예측 = base + residual × 강도(수동 스타일일 때) → 이동 평균 → [-1,1] → × pitd_clamp → clamp_output
+점 = 마스크 구간별 RDP + 노트 시작·끝 틱(선택 범위 안) 보간값 → 선택 시 경계에 0 앵커
+적용(UI 스레드) = 선택 시 기존 PITD의 범위 밖 점 + 새 점, 아니면 새 점만 → 틱 정렬·중복 제거·반올림 → MergedSetCurveCommand
+```
+
+앱 연결(앱 crate `openutau`는 다른 작업 범위라 손대지 않았다):
+
+- 시작 시 등록. ml이 doc을 직접 의존하면 `Cargo.lock`이 바뀌므로, 앱에서 두 트레이트를 감싼다.
+  - `openutau_doc::editing::register_auto_pitch_model_loader(Arc<dyn Fn(&Path) -> anyhow::Result<Arc<dyn AutoPitchModel>>>)`: `AutoPitchModel`의 `input_names`·`metadata`·`run(&AutoPitchInputs)`를 `openutau_ml::autopitch::AutoPitchOnnx::{load, input_names, metadata, run(features, channels, length, lyric.as_ref().map(|(n, ids)| (n.as_str(), ids.as_slice())), note_idx.as_deref(), style_id)}`로 넘긴다.
+  - `register_auto_pitch_legacy_loader(Arc<dyn Fn(&Path) -> anyhow::Result<(Arc<dyn AutoPitchLegacyModel>, HashMap<String, i64>)>>)`: `AutoPitchLegacyOnnx::load(dir)`가 `(세션, 어휘)`를 돌려주고, 트레이트의 `run`은 `AutoPitchLegacyOnnx::run`을 그대로 부른다.
+- 노트 메뉴(C# `PianoRoll.axaml.cs` 161–206 순서): 매크로 뒤에 "pianoroll.menu.notes.harmgen" 대화상자 항목 → `HarmGenEdit::new(config).run(doc, part_id, &selected)`(빈 선택 = 전체). 그다음 `LoadRenderedPitch`, `AutoPitchEdit`(이름 "Auto Pitch"), `AutoPitchEditLegacy::new()`("AutoPitch (legacy)"), `RefreshRealCurves` …
+- 초기화 메뉴 마지막: `AutoPitchUnload`("AutoPitch: unload model").
+- 단축키: Ctrl+E → `AutoPitchEdit`, Ctrl+T → `AutoPitchEditLegacy::new()`. 피아노 롤 도구 막대 버튼 "Auto Pitch (Ctrl+E)"(C# `PianoRoll.axaml` 512행).
+- `AutoPitchEdit.is_async()`가 참이다. 백그라운드로 돌리려면 `auto_pitch_assets()`(오류 시 `AutoPitchLoadError{title, message}`로 오류 대화상자) → `AutoPitchJob::prepare(project, part_id, &selected)` → 작업 스레드에서 `job.compute(model, &config, &vocab, &mut |step, 3| 진행, &|| 취소)` → UI 스레드에서 `curve.apply(doc)`. 동기 실행은 `BatchEdit::run`이 이 순서를 그대로 한다.
+- HarmGen 대화상자용: `HarmGenConfig`(C# 기본값과 같은 `Default`), `style_names()`, `harm_gen_default_ranges(style, n, sustained)`, `detect_keys(notes, top_n)`(조성 후보 표시), `KeyMode`.
 
 ### 미룬 것
 
 | 항목 | 이유 |
 |---|---|
-| 하모니 생성(HarmGenEdit 1377줄, 대화상자) | 조성 추정·화음 창·스타일 프로필·성부 배치까지 한 덩어리라 이번 작업 시간 안에 C# 테스트와 맞출 수 없었다 |
-| AutoPitch(1671줄)·AutoPitchLegacy, Ctrl+E·Ctrl+T, 초기화 메뉴의 AutoPitchUnload | 위 문서 규칙대로 단계별 의사코드를 먼저 써야 하는 크기라 이번에 하지 않았다 |
+| HarmGen 대화상자, 노트 메뉴·초기화 메뉴 항목, Ctrl+E·Ctrl+T, 시작 시 AutoPitch 로더 등록 | 앱 crate는 다른 작업 범위. 연결 함수는 위 "앱 연결"에 적었다 |
+| AutoPitch 실제 모델 대조 | 모델 파일 없이 검증할 수 있는 특징·청크·후처리·병합만 테스트했다. C#에서 같은 입력으로 뽑은 PITD 점과 대조하는 것은 P8 |
+| ml이 doc 트레이트를 직접 구현 | `openutau-ml`에 `openutau-doc` 의존을 더하면 `Cargo.lock`이 바뀌어 `--locked`가 실패한다. 락 파일을 고칠 수 있으면 앱의 감싸기 코드를 ml로 옮길 수 있다 |
+| 레거시 특징 잡음의 난수 | C#은 시드 없는 `Random`이라 결과가 매번 다르다. Rust는 .NET 시드 `Random`에 임의 시드를 쓴다(`seed` 필드) |
 | 가수 선택 대화상자, 팀 표시, 지문 교체 제안 | 위 두 항목 뒤 순서라 손대지 못했다. P7 앱 연결 작업에서 다시 봤지만 미뤘다: `SingerSelectorDialog`는 1080×680 창에 엔진 콤보, 검색 상자, 즐겨찾기 토글, 6열 카드 격자, 스탠딩·정보 패널까지 있는 L 규모다. C#은 이 대화상자와 팀(`USinger.Team`) 하위 메뉴를 트랙 헤더의 가수 메뉴(`TrackHeaderViewModel` 463-550행)에서 여는데, Rust는 그 메뉴 없이 가수 플라이아웃만 쓴다. 팀 값은 `openutau-classic`의 `VoicebankConfig`에서 읽어야 하는데 그 crate는 이번 작업 범위 밖이다 |
 | 여러 트랙 일괄 변경, `NumberSlider` 직접 입력 | 같은 이유. P7 앱 연결 작업에서도 SVP 대화상자·립싱크·외부 엔진 연결을 먼저 하느라 하지 않았다 |
 | retake가 실제로 다른 결과를 내는 것 | C#은 `DiffSingerUtils.RetakeHash`를 분산 캐시 키에 넣는다. Rust `openutau-diffsinger`에는 아직 없어서, 지금은 캐시 파일 삭제와 믹스 비우기만 효과가 있다. 그 크레이트는 다른 작업 범위다 |

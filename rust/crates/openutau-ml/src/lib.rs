@@ -2,6 +2,7 @@
 //! and the Worldline-R1.1 / R2 models. DiffSinger, Vogen, ENUNU and VOICEVOX build on [`onnx`].
 
 pub mod analysis;
+pub mod autopitch;
 pub mod hifisampler;
 pub mod onnx;
 pub mod package;

@@ -1,17 +1,37 @@
 //! Ports of `OpenUtau.Core/Editing` and `Util/SplitLyrics.cs`.
 
+mod auto_pitch;
+mod auto_pitch_legacy;
+mod auto_pitch_lyric;
+mod harm_gen;
 mod lyric_edits;
+mod mini_json;
 mod note_edits;
 mod pitch_edits;
 mod reset_edits;
 pub mod split_lyrics;
 
+pub use auto_pitch::*;
+pub use auto_pitch_legacy::*;
+pub use harm_gen::*;
 pub use lyric_edits::*;
 pub use note_edits::*;
 pub use pitch_edits::*;
 pub use reset_edits::*;
 
 use openutau_core::ustx::{NoteId, PartId, UNote, UVoicePart};
+use openutau_core::util::simplex_noise::DotNetRandom;
+
+/// `Random.NextDouble()` of the seeded .NET generator.
+fn next_double(random: &mut DotNetRandom) -> f64 {
+    random.next() as f64 * (1.0 / i32::MAX as f64)
+}
+
+/// `Random.Next(min, max)` of the seeded .NET generator, for ranges below `int.MaxValue`.
+fn next_in(random: &mut DotNetRandom, min: i32, max_exclusive: i32) -> i32 {
+    let range = max_exclusive as i64 - min as i64;
+    (next_double(random) * range as f64) as i32 + min
+}
 
 use crate::commands::voice_part;
 use crate::DocManager;
