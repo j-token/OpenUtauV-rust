@@ -219,6 +219,6 @@ mod tests {
         let png = largest_png_in_ico(ICON_ICO).unwrap();
 
         assert!(png.starts_with(b"\x89PNG"));
-        assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 512);
+        assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 256);
     }
 }

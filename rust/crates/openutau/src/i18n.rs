@@ -1,11 +1,22 @@
 //! UI strings from `OpenUtau/Strings/*.axaml`, embedded at build time.
 //!
 //! Lookup follows the Avalonia resource merge of `App.SetLanguage`: the selected
-//! language first, then en-US (`Strings.axaml`), then the key itself.
+//! language first, then en-US (`Strings.axaml`), then [`PORT_ONLY_STRINGS`], then the key itself.
 
 include!(concat!(env!("OUT_DIR"), "/strings.rs"));
 
 pub const FALLBACK_LANGUAGE: &str = "en-US";
+
+/// English text of OpenUtau features this port has but UtauV's `Strings.axaml` lacks, taken from
+/// the OpenUtau commit the port was made from (ca71a3db). Sorted by key.
+const PORT_ONLY_STRINGS: Table = &[
+    ("errors.failed.autosave.isautosavefile", "Could not autosave. Project is autosaved file."),
+    ("prefs.appearance.uiscale", "UI Scale"),
+    ("prefs.general.sinewhennosinger", "Play sine tone when no singer is selected"),
+    ("tracks.nosingermatch", "No matching singer"),
+    ("tracks.openlocation", "Open location"),
+    ("tracks.removefromrecent", "Remove from recent"),
+];
 
 type Table = &'static [(&'static str, &'static str)];
 
@@ -55,6 +66,7 @@ impl Strings {
         self.selected
             .and_then(|table| lookup(table, key))
             .or_else(|| lookup(self.fallback, key))
+            .or_else(|| lookup(PORT_ONLY_STRINGS, key))
     }
 
     /// Like `ThemeManager.GetString`: the key itself when missing.
@@ -106,6 +118,18 @@ mod tests {
         assert_eq!(strings.get("menu.file"), "파일");
         assert_eq!(strings.get("tracks.selectsinger"), "가수 선택");
         assert_eq!(strings.get("no.such.key"), "no.such.key");
+    }
+
+    #[test]
+    fn port_only_feature_shows_its_english_text_instead_of_the_key() {
+        let strings = Strings::new("ko-KR");
+
+        assert_eq!(strings.get("tracks.removefromrecent"), "Remove from recent");
+    }
+
+    #[test]
+    fn port_only_strings_are_sorted_for_binary_search() {
+        assert!(PORT_ONLY_STRINGS.windows(2).all(|pair| pair[0].0 < pair[1].0));
     }
 
     #[test]
