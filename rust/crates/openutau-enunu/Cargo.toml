@@ -12,6 +12,7 @@ openutau-audio = { path = "../openutau-audio" }
 openutau-worldline = { path = "../openutau-worldline" }
 openutau-ml = { path = "../openutau-ml" }
 openutau-phonemizers = { path = "../openutau-phonemizers" }
+openutau-hts = { path = "../openutau-hts" }
 ort = "=2.0.0-rc.14"
 anyhow.workspace = true
 log.workspace = true

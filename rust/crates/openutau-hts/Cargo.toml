@@ -1,0 +1,20 @@
+[package]
+name = "openutau-hts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+openutau-core = { path = "../openutau-core" }
+openutau-render = { path = "../openutau-render" }
+openutau-phonemizers = { path = "../openutau-phonemizers" }
+anyhow.workspace = true
+log.workspace = true
+once_cell.workspace = true
+encoding_rs.workspace = true
+indexmap = "2"
+regex = "1"
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+
+[dev-dependencies]
+tempfile = "3"

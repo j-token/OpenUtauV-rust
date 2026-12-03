@@ -4237,6 +4237,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "openutau-coeiroink"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "log",
+ "once_cell",
+ "openutau-audio",
+ "openutau-classic",
+ "openutau-core",
+ "openutau-ml",
+ "openutau-render",
+ "parking_lot",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "unicode-normalization",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "openutau-core"
 version = "0.1.0"
 dependencies = [
@@ -4323,6 +4343,7 @@ dependencies = [
  "openutau-audio",
  "openutau-classic",
  "openutau-core",
+ "openutau-hts",
  "openutau-ml",
  "openutau-phonemizers",
  "openutau-render",
@@ -4368,6 +4389,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "openutau-hts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "indexmap",
+ "log",
+ "once_cell",
+ "openutau-core",
+ "openutau-phonemizers",
+ "openutau-render",
+ "regex",
+ "tempfile",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "openutau-js"
 version = "0.1.0"
 dependencies = [
@@ -4401,6 +4439,29 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "zip 9.9.0",
+]
+
+[[package]]
+name = "openutau-neutrino"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "encoding_rs",
+ "indexmap",
+ "log",
+ "once_cell",
+ "openutau-audio",
+ "openutau-classic",
+ "openutau-core",
+ "openutau-hts",
+ "openutau-phonemizers",
+ "openutau-render",
+ "openutau-voicevox",
+ "openutau-worldline",
+ "parking_lot",
+ "regex",
+ "tempfile",
+ "xxhash-rust",
 ]
 
 [[package]]

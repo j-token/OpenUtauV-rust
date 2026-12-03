@@ -3,27 +3,7 @@
 //!
 //! HTS labels write b instead of #, and "xx" means null.
 
-const KEYS_IN_OCTAVE: [&str; 12] = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
-
-const NAME_IN_OCTAVE: [(&str, i32); 17] = [
-    ("C", 0),
-    ("C#", 1),
-    ("Db", 1),
-    ("D", 2),
-    ("D#", 3),
-    ("Eb", 3),
-    ("E", 4),
-    ("F", 5),
-    ("F#", 6),
-    ("Gb", 6),
-    ("G", 7),
-    ("G#", 8),
-    ("Ab", 8),
-    ("A", 9),
-    ("A#", 10),
-    ("Bb", 10),
-    ("B", 11),
-];
+pub use openutau_hts::{name_to_tone, tone_name, write_int};
 
 const P_FORMAT: &str = "{0}@{1}^{2}-{3}+{4}={5}_{6}%{7}^{8}_{9}~{10}-{11}!{12}[{13}${14}]{15}";
 const A_FORMAT: &str = "/A:{0}-{1}-{2}@{3}~{4}";
@@ -34,54 +14,7 @@ const E_FORMAT: &str = "/E:{0}]{1}^{2}={3}~{4}!{5}@{6}#{7}+{8}]{9}${10}|{11}[{12
 const F_FORMAT: &str = "/F:{0}#{1}#{2}-{3}${4}${5}+{6}%{7};{8}";
 const TAIL: &str = "/G:xx_xx/H:xx_xx/I:xx_xx/J:xx~xx@1";
 
-/// .NET `String.Format` with numbered items only.
-fn format_indexed(template: &str, values: &[String]) -> String {
-    let mut result = String::with_capacity(template.len() * 2);
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        result.push_str(&rest[..start]);
-        let end = start + rest[start..].find('}').expect("templates close every item");
-        let index: usize = rest[start + 1..end].parse().expect("templates number every item");
-        result.push_str(&values[index]);
-        rest = &rest[end + 1..];
-    }
-    result.push_str(rest);
-    result
-}
-
-fn xx(count: usize) -> Vec<String> {
-    vec!["xx".to_string(); count]
-}
-
-pub fn tone_name(note_num: i32) -> String {
-    if note_num < 0 {
-        return String::new();
-    }
-    format!("{}{}", KEYS_IN_OCTAVE[(note_num % 12) as usize], note_num / 12 - 1)
-}
-
-/// The tone of a name like "C4" or "Db3", -1 if it is not one.
-pub fn name_to_tone(name: &str) -> i32 {
-    let chars: Vec<char> = name.chars().collect();
-    if chars.len() < 2 {
-        return -1;
-    }
-    let key_length = if chars[1] == '#' || chars[1] == 'b' { 2 } else { 1 };
-    let key: String = chars[..key_length].iter().collect();
-    let octave: String = chars[key_length..].iter().collect();
-    let Ok(octave) = octave.parse::<i32>() else {
-        return -1;
-    };
-    let Some(&(_, in_octave)) = NAME_IN_OCTAVE.iter().find(|(k, _)| *k == key) else {
-        return -1;
-    };
-    12 * (octave + 1) + in_octave
-}
-
-/// "p" for positive or zero and "m" for negative.
-pub fn write_int(value: i32) -> String {
-    format!("{}{}", if value >= 0 { "p" } else { "m" }, value.unsigned_abs())
-}
+use openutau_hts::context::{format_indexed, xx};
 
 #[derive(Clone, Debug)]
 pub struct HtsNote {
