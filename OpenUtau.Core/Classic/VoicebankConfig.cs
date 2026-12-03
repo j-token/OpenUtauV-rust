@@ -37,41 +37,69 @@ namespace OpenUtau.Classic {
 
     public class VoicebankConfig {
         [Description("Name shown for this singer. Overrides the name in character.txt.")]
-        public string Name;
+        public string? Name;
         [Description("The singer's name in other languages, by language code, e.g. \"ja-JP: 名前\". Shown when OpenUtau uses that language.")]
-        public Dictionary<string, string> LocalizedNames;
+        public Dictionary<string, string>? LocalizedNames;
         [Description("Extra words that find this singer in singer search, such as nicknames or romanized names.")]
-        public string[] SearchTerms;
-        [Description("Kind of voicebank: utau, enunu, diffsinger or voicevox. If unspecified, OpenUtau guesses from the files in the folder.")]
+        public string[]? SearchTerms;
+        [Description("Kind of voicebank: utau, enunu, diffsinger, voicevox, neutrino or coeiroink. If unspecified, OpenUtau guesses from the files in the folder.")]
         [YamlValues(typeof(SingerTypeValues))]
-        public string SingerType;
+        public string? SingerType;
         [Description("Encoding of the voicebank's text files, such as character.txt and oto.ini, e.g. shift_jis or utf-8. If unspecified, shift_jis. An oto.ini can declare its own with a #Charset: line.")]
-        public string TextFileEncoding;
+        public string? TextFileEncoding;
         [Description("Icon image, relative to the voicebank folder.")]
-        public string Image;
+        public string? Image;
         [Description("Portrait image shown in the piano roll, relative to the voicebank folder.")]
-        public string Portrait;
+        public string? Portrait;
         [Description("Opacity of the portrait, from 0 (transparent) to 1 (opaque).")]
-        public float PortraitOpacity = 0.67f;
+        public float? PortraitOpacity;
         [Description("Height in pixels the portrait is scaled to. 0 scales portraits taller than 800 pixels down to 800.")]
-        public int PortraitHeight = 0;
+        public int? PortraitHeight;
+        [Description("Lip sync portrait for the a vowel, relative to the voicebank folder.")]
+        public string? PortraitA;
+        [Description("Lip sync portrait for the i vowel, relative to the voicebank folder.")]
+        public string? PortraitI;
+        [Description("Lip sync portrait for the u vowel, relative to the voicebank folder.")]
+        public string? PortraitU;
+        [Description("Lip sync portrait for the e vowel, relative to the voicebank folder.")]
+        public string? PortraitE;
+        [Description("Lip sync portrait for the o vowel, relative to the voicebank folder.")]
+        public string? PortraitO;
+        [Description("Lip sync portrait for a closed mouth, relative to the voicebank folder.")]
+        public string? PortraitN;
+        [Description("Lip sync icon image for the a vowel, relative to the voicebank folder.")]
+        public string? ImageA;
+        [Description("Lip sync icon image for the i vowel, relative to the voicebank folder.")]
+        public string? ImageI;
+        [Description("Lip sync icon image for the u vowel, relative to the voicebank folder.")]
+        public string? ImageU;
+        [Description("Lip sync icon image for the e vowel, relative to the voicebank folder.")]
+        public string? ImageE;
+        [Description("Lip sync icon image for the o vowel, relative to the voicebank folder.")]
+        public string? ImageO;
+        [Description("Lip sync icon image for a closed mouth, relative to the voicebank folder.")]
+        public string? ImageN;
         [Description("Author of the voicebank.")]
-        public string Author;
+        public string? Author;
+        [Description("Team or group the voicebank belongs to.")]
+        public string? Team;
         [Description("Voice provider.")]
-        public string Voice;
+        public string? Voice;
         [Description("Website of the voicebank.")]
-        public string Web;
+        public string? Web;
         [Description("Version of the voicebank.")]
-        public string Version;
+        public string? Version;
         [Description("Audio file played by Play Sample, relative to the voicebank folder.")]
-        public string Sample;
+        public string? Sample;
+        [Description("Other information shown in the singer selector.")]
+        public string? OtherInfo;
         [Description("Phonemizer selected when this singer is picked for a track, by its full type name, e.g. OpenUtau.Plugin.Builtin.JapanesePresampPhonemizer.")]
         [YamlValues(typeof(Api.PhonemizerTypeValues))]
-        public string DefaultPhonemizer;
+        public string? DefaultPhonemizer;
         [Description("Describes the symbols used in aliases. Not used by OpenUtau at the moment.")]
-        public SymbolSet SymbolSet { get; set; }
+        public SymbolSet? SymbolSet { get; set; }
         [Description("Voice colors and pitch ranges, each picked by the prefix and suffix of its aliases.")]
-        public Subbank[] Subbanks { get; set; }
+        public Subbank[]? Subbanks { get; set; }
         [Description("UTAU voicebanks only: also use each sample's file name, without extension, as an alias.")]
         public bool? UseFilenameAsAlias = null;
 

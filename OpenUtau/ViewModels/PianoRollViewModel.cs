@@ -54,7 +54,7 @@ namespace OpenUtau.App.ViewModels {
         public bool LockPitchPoints { get => Preferences.Default.LockUnselectedNotesPitch; }
         public bool LockVibrato { get => Preferences.Default.LockUnselectedNotesVibrato; }
         public bool LockExpressions { get => Preferences.Default.LockUnselectedNotesExpressions; }
-        public bool ShowPortrait { get => Preferences.Default.ShowPortrait; }
+        public bool ShowPortrait { get => Preferences.Default.ShowPortrait && !Preferences.Default.LowPerformanceMode; }
         public bool ShowIcon { get => Preferences.Default.ShowIcon; }
         public bool ShowGhostNotes { get => Preferences.Default.ShowGhostNotes; }
         public bool UseTrackColor { get => Preferences.Default.UseTrackColor; }
@@ -68,6 +68,7 @@ namespace OpenUtau.App.ViewModels {
         public bool PlaybackAutoScroll1 { get => Preferences.Default.PlaybackAutoScroll == 1 ? true : false; }
         public bool PlaybackAutoScroll2 { get => Preferences.Default.PlaybackAutoScroll == 2 ? true : false; }
         public bool PianoRollDetached { get => Preferences.Default.DetachPianoRoll; }
+        [Reactive] public partial bool IsTikTokMode { get; set; }
         public bool HideMenuItemVisible => !Preferences.Default.DetachPianoRoll;
         public bool ShowPhonemizerTags {
             get => Preferences.Default.ShowPhonemizerTags;
@@ -107,6 +108,7 @@ namespace OpenUtau.App.ViewModels {
         public ReactiveCommand<NoteHitInfo, RxVoid> NoteDeleteCommand { get; set; }
         public ReactiveCommand<NoteHitInfo, RxVoid> NoteCopyCommand { get; set; }
         public ReactiveCommand<NoteHitInfo, RxVoid> ClearPhraseCacheCommand { get; set; }
+        public ReactiveCommand<NoteHitInfo, RxVoid> RerollTakeLockCommand { get; set; }
         public ReactiveCommand<PitchPointHitInfo, RxVoid> PitEaseInOutCommand { get; set; }
         public ReactiveCommand<PitchPointHitInfo, RxVoid> PitLinearCommand { get; set; }
         public ReactiveCommand<PitchPointHitInfo, RxVoid> PitEaseInCommand { get; set; }
@@ -118,16 +120,26 @@ namespace OpenUtau.App.ViewModels {
 
         private ReactiveCommand<Classic.Plugin, RxVoid> legacyPluginCommand;
 
+        private void UpdatePitchEditMode() {
+            NotesViewModel.PitchEditMode = Preferences.Default.PitchEditMode && EditTool.IsPitchTool;
+            NotesViewModel.PitchEditDim = Preferences.Default.PitchEditDim;
+        }
+
         public PianoRollViewModel() {
             NotesViewModel = new NotesViewModel();
             CurveViewModel = new CurveViewModel();
 
             this.WhenAnyValue(vm => vm.ToolIndex)
-                .Subscribe(index => EditTool.BaseTool = index);
+                .Subscribe(index => {
+                    EditTool.BaseTool = index;
+                    UpdatePitchEditMode();
+                });
             this.WhenAnyValue(vm => vm.PenToolIndex)
                 .Subscribe(index => EditTool.PenToolVariation = index);
             this.WhenAnyValue(vm => vm.PitchOverwrite)
                 .Subscribe(val => { EditTool.OverwritePitch = val; Preferences.Default.EditTool.OverwritePitch = val; Preferences.Save(); });
+            MessageBus.Current.Listen<PitchEditModePrefChangedEvent>()
+                .Subscribe(_ => UpdatePitchEditMode());
 
             NoteDeleteCommand = ReactiveCommand.Create<NoteHitInfo>(info => {
                 NotesViewModel.DeleteSelectedNotes();
@@ -137,6 +149,9 @@ namespace OpenUtau.App.ViewModels {
             });
             ClearPhraseCacheCommand = ReactiveCommand.Create<NoteHitInfo>(info => {
                 NotesViewModel.ClearPhraseCache();
+            });
+            RerollTakeLockCommand = ReactiveCommand.Create<NoteHitInfo>(info => {
+                NotesViewModel.RerollPreservingLocks();
             });
             PitEaseInOutCommand = ReactiveCommand.Create<PitchPointHitInfo>(info => {
                 if (NotesViewModel.Part == null) { return; }

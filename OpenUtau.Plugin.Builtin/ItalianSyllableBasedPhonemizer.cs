@@ -74,7 +74,7 @@ namespace OpenUtau.Plugin.Builtin {
                 if (!HasOto($"{cn} dz", syllable.tone) && !HasOto($"{cn} dZ", syllable.tone) && !HasOto($"{cn} ts", syllable.tone) && !HasOto($"{cn} tS", syllable.tone)) {
                     isFallBack = true;
                 }
-            }           
+            }
 
             if (syllable.IsStartingV) {
                 basePhoneme = $"-{v}";

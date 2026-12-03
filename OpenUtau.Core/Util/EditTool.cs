@@ -12,6 +12,7 @@ namespace OpenUtau.Core.Util {
         KnifeTool = 30,
         PitchPointTool = 40,
         DrawPitchTool = 50,
+        DrawPitchPlusTool = 55,
         PitchLineTool = 60,
         PitchSCurveTool = 70,
         PitchSineWaveTool = 80,
@@ -29,12 +30,26 @@ namespace OpenUtau.Core.Util {
                 switch (BaseTool) {
                     case 1:
                         return PenToolVariation == 1 ? EditTools.PenPlusTool : EditTools.PenTool;
+                    case 4:
+                        return EditTools.PitchPointTool;
+                    case 5:
+                        return EditTools.DrawPitchTool;
+                    case 6:
+                        return EditTools.DrawPitchPlusTool;
+                    case 7:
+                        return EditTools.PitchLineTool;
+                    case 8:
+                        return EditTools.PitchSCurveTool;
+                    case 9:
+                        return EditTools.PitchSineWaveTool;
+                    case 10:
+                        return EditTools.PitchSmoothenTool;
                     default:
                         return (EditTools)(BaseTool * 10);
                 }
             }
         }
-        [JsonIgnore] public bool IsPitchTool => BaseTool >= 5 && BaseTool <= 9;
+        [JsonIgnore] public bool IsPitchTool => BaseTool >= 4 && BaseTool <= 10;
         public bool IsMatch(IEnumerable<EditTools> tools) => tools.Contains(CurrentTool);
     }
 }

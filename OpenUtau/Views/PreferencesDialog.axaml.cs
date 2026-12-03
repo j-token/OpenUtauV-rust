@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -9,6 +10,7 @@ using Avalonia.Platform.Storage;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Colors;
 using OpenUtau.Core;
+using OpenUtau.Core.Util;
 
 namespace OpenUtau.App.Views {
     public partial class PreferencesDialog : Window {
@@ -73,6 +75,30 @@ namespace OpenUtau.App.Views {
             }
         }
 
+        void OpenAddlResamplersFolder(object sender, RoutedEventArgs e) {
+            try {
+                if (Directory.Exists(viewModel!.AdditionalResamplersPath)) {
+                    OS.OpenFolder(viewModel.AdditionalResamplersPath);
+                }
+            } catch (Exception ex) {
+                DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(ex));
+            }
+        }
+
+        void ResetAddlResamplersPath(object sender, RoutedEventArgs e) {
+            viewModel!.SetAddlResamplersPath(string.Empty);
+        }
+
+        async void SelectAddlResamplersPath(object sender, RoutedEventArgs e) {
+            var path = await FilePicker.OpenFolder(this, "prefs.paths.addlresampler", null);
+            if (string.IsNullOrEmpty(path)) {
+                return;
+            }
+            if (Directory.Exists(path)) {
+                viewModel!.SetAddlResamplersPath(path);
+            }
+        }
+
         async void ReloadSingers(object sender, RoutedEventArgs e) {
             LoadingWindow.BeginLoading(this);
             await Task.Run(() => {
@@ -111,6 +137,17 @@ namespace OpenUtau.App.Views {
             }
         }
 
+        async void SelectBackgroundImage(object sender, RoutedEventArgs e) {
+            var path = await FilePicker.OpenFile(this, "prefs.appearance.bgimage.select", FilePicker.ImageFiles);
+            if (!string.IsNullOrEmpty(path)) {
+                viewModel!.SetBackgroundImage(path);
+            }
+        }
+
+        void ResetBackgroundImage(object sender, RoutedEventArgs e) {
+            viewModel!.ResetBackgroundImage();
+        }
+
         async void SelectUiFont(object sender, RoutedEventArgs e) {
             var path = await FilePicker.OpenFile(this, "prefs.appearance.customfont.select", FilePicker.FontFiles);
             if (!string.IsNullOrEmpty(path) && UiFontManager.IsSupportedFontPath(path)) {
@@ -121,7 +158,30 @@ namespace OpenUtau.App.Views {
         void ResetUiFont(object sender, RoutedEventArgs e) {
             viewModel!.ResetUiFont();
         }
-        
+
+        void ResetNoteFont(object sender, RoutedEventArgs e) {
+            viewModel!.ResetNoteFont();
+        }
+
+        void ResetFfmpegPath(object sender, RoutedEventArgs e) {
+            ((PreferencesViewModel)DataContext!).SetFfmpegPath(string.Empty);
+        }
+
+        async void SelectFfmpegPath(object sender, RoutedEventArgs e) {
+            var type = OS.IsWindows() ? FilePicker.EXE : OS.IsMacOS() ? FilePicker.APP : FilePickerFileTypes.All;
+            var path = await FilePicker.OpenFile(this, "prefs.advanced.ffmpegpath", type);
+            if (!string.IsNullOrEmpty(path) && File.Exists(path)) {
+                ((PreferencesViewModel)DataContext!).SetFfmpegPath(path);
+            }
+        }
+
+        void DetectFfmpegPath(object sender, RoutedEventArgs e) {
+            string ffmpegPath = OS.WhereIs(OS.IsWindows() ? "ffmpeg.exe" : "ffmpeg");
+            if (!string.IsNullOrEmpty(ffmpegPath)) {
+                ((PreferencesViewModel)DataContext!).SetFfmpegPath(ffmpegPath);
+            }
+        }
+
         void ResetWinePath(object sender, RoutedEventArgs e) {
             ((PreferencesViewModel)DataContext!).SetWinePath(string.Empty);
         }
@@ -137,15 +197,7 @@ namespace OpenUtau.App.Views {
         }
 
         void DetectWinePath(object sender, RoutedEventArgs e) {
-            string[] wineNames = { "wine", "wine64", "wine32", "wine32on64" };
-            string winePath = string.Empty;
-
-            foreach (string wineName in wineNames) {
-                winePath = OS.WhereIs(wineName);
-                if (!string.IsNullOrEmpty(winePath)) {
-                    break;
-                }
-            }
+            string winePath = OS.FindWine();
 
             if (string.IsNullOrEmpty(winePath)) {
                 return;
@@ -197,6 +249,30 @@ namespace OpenUtau.App.Views {
                 viewModel!.RefreshThemes();
                 viewModel!.ThemeName = previousTheme;
             }
+        }
+
+        async void OnCustomThemeImport(object sender, RoutedEventArgs e) {
+            var path = await FilePicker.OpenFile(this, "prefs.appearance.customtheme.import.title", FilePicker.YamlFiles);
+            if (string.IsNullOrEmpty(path)) {
+                return;
+            }
+            try {
+                Yaml.DefaultDeserializer.Deserialize<CustomTheme.ThemeYaml>(File.ReadAllText(path, Encoding.UTF8));
+                Directory.CreateDirectory(PathManager.Inst.ThemesPath);
+                string dest = Path.Join(PathManager.Inst.ThemesPath, Path.GetFileName(path));
+                File.Copy(path, dest, true);
+                viewModel!.RefreshThemes();
+                string? imported = CustomTheme.Themes.FirstOrDefault(kv => kv.Value == dest).Key;
+                if (imported != null) {
+                    viewModel!.ThemeName = imported;
+                }
+            } catch (Exception ex) {
+                await MessageBox.ShowError(this, ex, ThemeManager.GetString("prefs.appearance.customtheme.import.failed"));
+            }
+        }
+
+        void OpenSingerThemeEditor(object? sender, RoutedEventArgs e) {
+            SingerThemeEditorWindow.Open();
         }
     }
 }

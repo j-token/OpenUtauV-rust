@@ -122,7 +122,7 @@ namespace OpenUtau.App.Controls {
             MessageBus.Current.Listen<ThemeChangedEvent>()
                 .Subscribe(_ => {
                     foreach (var (_, header) in trackHeaders) {
-                        header.ViewModel?.RefreshSelectionStyle();
+                        header.ViewModel?.RefreshTrackColor();
                     }
                 });
         }
@@ -134,7 +134,7 @@ namespace OpenUtau.App.Controls {
             TrackMover = new() {
                 IsVisible = false,
                 StartPoint = new(0, 0),
-                EndPoint = new (300, 0),
+                EndPoint = new(300, 0),
                 StrokeThickness = 3
             };
             TrackMover.Bind(Shape.StrokeProperty,
@@ -181,7 +181,7 @@ namespace OpenUtau.App.Controls {
                     }
                     break;
                 case NotifyCollectionChangedAction.Reset:
-                    foreach (var (track, _) in trackHeaders) {
+                    foreach (var (track, _) in trackHeaders.ToArray()) {
                         Remove(track);
                     }
                     break;
@@ -192,6 +192,7 @@ namespace OpenUtau.App.Controls {
             var vm = new TrackHeaderViewModel(track);
             if (DataContext is TracksViewModel tracksViewModel) {
                 vm.IsSelected = tracksViewModel.SelectedTracks.Contains(track);
+                vm.SetTracksViewModel(tracksViewModel);
             }
             var header = new TrackHeader() {
                 DataContext = vm,

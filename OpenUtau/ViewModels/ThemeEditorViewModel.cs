@@ -2,14 +2,16 @@
 using System.IO;
 using System.Text;
 using Avalonia;
+using Avalonia.Markup.Xaml.Templates;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Styling;
+using OpenUtau.Colors;
 using OpenUtau.Core;
 using ReactiveUI;
 using ReactiveUI.Primitives;
 using ReactiveUI.SourceGenerators;
 using Serilog;
-using OpenUtau.Colors;
 
 namespace OpenUtau.App.ViewModels {
     public class ThemeEditorStateChangedEvent { }
@@ -19,8 +21,8 @@ namespace OpenUtau.App.ViewModels {
         private readonly string customThemePath;
 
         private readonly string Name;
+        private bool initialized;
         [Reactive] public partial bool IsDarkMode { get; set; }
-        [Reactive] public partial string Transparency { get; set; }
         [Reactive] public partial Color BackgroundColor { get; set; }
         [Reactive] public partial Color BackgroundColorPointerOver { get; set; }
         [Reactive] public partial Color BackgroundColorPressed { get; set; }
@@ -61,6 +63,13 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial Color BlackKeyColorRight { get; set; }
         [Reactive] public partial Color BlackKeyNameColor { get; set; }
 
+        [Reactive] public partial Color MainColorA { get; set; }
+        [Reactive] public partial Color MainColorB { get; set; }
+        [Reactive] public partial bool IsDarkModeEasy { get; set; }
+
+        [Reactive] public partial bool IsEasyMode { get; set; } = true;
+        private bool applyingGenerated;
+
         public ThemeEditorViewModel(string customThemePath) {
             this.customThemePath = customThemePath;
 
@@ -72,7 +81,6 @@ namespace OpenUtau.App.ViewModels {
             }
 
             Name = themeYaml.Name;
-            Transparency = themeYaml.Transparency;
             IsDarkMode = themeYaml.IsDarkMode;
             BackgroundColor = Color.Parse(themeYaml.BackgroundColor);
             BackgroundColorPointerOver = Color.Parse(themeYaml.BackgroundColorPointerOver);
@@ -113,6 +121,10 @@ namespace OpenUtau.App.ViewModels {
             BlackKeyColorRight = Color.Parse(themeYaml.BlackKeyColorRight);
             BlackKeyNameColor = Color.Parse(themeYaml.BlackKeyNameColor);
 
+            MainColorA = Color.Parse(themeYaml.MainColorA);
+            MainColorB = Color.Parse(themeYaml.MainColorB);
+            IsDarkModeEasy = themeYaml.IsDarkModeEasy;
+
             this.WhenAnyValue(vm => vm.IsDarkMode)
                 .Subscribe(v => {
                     Application.Current!.Resources["IsDarkMode"] = v; 
@@ -123,10 +135,15 @@ namespace OpenUtau.App.ViewModels {
                     }
                     ThemeManager.LoadTheme();
                 });
-            
-            this.WhenAnyValue(vm => vm.Transparency)
-                .Subscribe(v => Application.Current!.Resources["ThemeTransparencyLevelHint"] =
-                    CustomTheme.ParseTransparency(v));
+
+
+            this.WhenAnyValue(vm => vm.IsDarkModeEasy)
+                .Subscribe(v => {
+                    Application.Current!.Resources["IsDarkModeEasy"] = v;
+                    if (initialized && !applyingGenerated) {
+                        UpdateColorsByMain();
+                    }
+                });
 
             this.WhenAnyValue(vm => vm.BackgroundColor)
                 .Subscribe(v => Application.Current!.Resources["BackgroundColor"] = v);
@@ -228,12 +245,84 @@ namespace OpenUtau.App.ViewModels {
 
             this.WhenAnyValue(vm => vm.BlackKeyNameColor)
                 .Subscribe(v => Application.Current!.Resources["BlackKeyNameColor"] = v);
+                
+            this.WhenAnyValue(vm => vm.MainColorA)
+                .Subscribe(v => {
+                    Application.Current!.Resources["MainColorA"] = v;
+                    if (initialized && !applyingGenerated) {
+                        UpdateColorsByMain();
+                    }
+                });
+
+            this.WhenAnyValue(vm => vm.MainColorB)
+                .Subscribe(v => {
+                    Application.Current!.Resources["MainColorB"] = v;
+                    if (initialized && !applyingGenerated) {
+                        UpdateColorsByMain();
+                    }
+                });
+
+            initialized = true;
+        }
+
+        public void GenerateThemeFromImage(string filePath) {
+            if (!File.Exists(filePath)) {
+                return;
+            }
+            using var bitmap = new Bitmap(filePath);
+            applyingGenerated = true;
+            try {
+                ApplyGeneratedTheme(ColorExtractor.GenerateTheme(bitmap, Name));
+            } finally {
+                applyingGenerated = false;
+            }
+        }
+
+        private void ApplyGeneratedTheme(CustomTheme.ThemeYaml t) {
+            MainColorA = ParseColor(t.AccentColor1, MainColorA);
+            MainColorB = ParseColor(t.AccentColor2, MainColorB);
+            IsDarkModeEasy = t.IsDarkMode;
+            IsDarkMode = t.IsDarkMode;
+            BackgroundColor = ParseColor(t.BackgroundColor, BackgroundColor);
+            BackgroundColorPointerOver = ParseColor(t.BackgroundColorPointerOver, BackgroundColorPointerOver);
+            BackgroundColorPressed = ParseColor(t.BackgroundColorPressed, BackgroundColorPressed);
+            BackgroundColorDisabled = ParseColor(t.BackgroundColorDisabled, BackgroundColorDisabled);
+            ForegroundColor = ParseColor(t.ForegroundColor, ForegroundColor);
+            ForegroundColorPointerOver = ParseColor(t.ForegroundColorPointerOver, ForegroundColorPointerOver);
+            ForegroundColorPressed = ParseColor(t.ForegroundColorPressed, ForegroundColorPressed);
+            ForegroundColorDisabled = ParseColor(t.ForegroundColorDisabled, ForegroundColorDisabled);
+            BorderColor = ParseColor(t.BorderColor, BorderColor);
+            BorderColorPointerOver = ParseColor(t.BorderColorPointerOver, BorderColorPointerOver);
+            SystemAccentColor = ParseColor(t.SystemAccentColor, SystemAccentColor);
+            SystemAccentColorLight1 = ParseColor(t.SystemAccentColorLight1, SystemAccentColorLight1);
+            SystemAccentColorDark1 = ParseColor(t.SystemAccentColorDark1, SystemAccentColorDark1);
+            NeutralAccentColor = ParseColor(t.NeutralAccentColor, NeutralAccentColor);
+            NeutralAccentColorPointerOver = ParseColor(t.NeutralAccentColorPointerOver, NeutralAccentColorPointerOver);
+            AccentColor1 = ParseColor(t.AccentColor1, AccentColor1);
+            AccentColor2 = ParseColor(t.AccentColor2, AccentColor2);
+            AccentColor3 = ParseColor(t.AccentColor3, AccentColor3);
+            TickLineColor = ParseColor(t.TickLineColor, TickLineColor);
+            BarNumberColor = ParseColor(t.BarNumberColor, BarNumberColor);
+            FinalPitchColor = ParseColor(t.FinalPitchColor, FinalPitchColor);
+            TrackBackgroundAltColor = ParseColor(t.TrackBackgroundAltColor, TrackBackgroundAltColor);
+            WhiteKeyColorLeft = ParseColor(t.WhiteKeyColorLeft, WhiteKeyColorLeft);
+            WhiteKeyColorRight = ParseColor(t.WhiteKeyColorRight, WhiteKeyColorRight);
+            WhiteKeyNameColor = ParseColor(t.WhiteKeyNameColor, WhiteKeyNameColor);
+            CenterKeyColorLeft = ParseColor(t.CenterKeyColorLeft, CenterKeyColorLeft);
+            CenterKeyColorRight = ParseColor(t.CenterKeyColorRight, CenterKeyColorRight);
+            CenterKeyNameColor = ParseColor(t.CenterKeyNameColor, CenterKeyNameColor);
+            BlackKeyColorLeft = ParseColor(t.BlackKeyColorLeft, BlackKeyColorLeft);
+            BlackKeyColorRight = ParseColor(t.BlackKeyColorRight, BlackKeyColorRight);
+            BlackKeyNameColor = ParseColor(t.BlackKeyNameColor, BlackKeyNameColor);
+        }
+
+        private static Color ParseColor(string hex, Color fallback) {
+            return Color.TryParse(hex, out var color) ? color : fallback;
         }
 
         public void Save() {
             var themeYaml = new CustomTheme.ThemeYaml {
                 Name = Name,
-                Transparency = Transparency,
                 IsDarkMode = IsDarkMode,
                 BackgroundColor = BackgroundColor.ToString(),
                 BackgroundColorPointerOver = BackgroundColorPointerOver.ToString(),
@@ -273,10 +362,116 @@ namespace OpenUtau.App.ViewModels {
 
                 BlackKeyColorLeft = BlackKeyColorLeft.ToString(),
                 BlackKeyColorRight = BlackKeyColorRight.ToString(),
-                BlackKeyNameColor = BlackKeyNameColor.ToString()
+                BlackKeyNameColor = BlackKeyNameColor.ToString(),
+
+                MainColorA = MainColorA.ToString(),
+                MainColorB = MainColorB.ToString(),
+                IsDarkModeEasy = IsDarkModeEasy
             };
 
             File.WriteAllText(customThemePath, Yaml.DefaultSerializer.Serialize(themeYaml), Encoding.UTF8);
+        }
+
+        private void UpdateColorsByMain() {
+            if (IsDarkModeEasy) {
+                BackgroundColor = Color.FromUInt32(0xFF303030);
+                BackgroundColorPointerOver = Color.FromUInt32(0xFF505050);
+                BackgroundColorPressed = Color.FromUInt32(0xFF707070);
+                BackgroundColorDisabled = Color.FromUInt32(0xFF404040);
+
+                ForegroundColor = Color.FromUInt32(0xFFE0E0E0);
+                ForegroundColorPointerOver = Color.FromUInt32(0xFFFCFCFC);
+                ForegroundColorPressed = Color.FromUInt32(0xFFFFFFFF);
+                ForegroundColorDisabled = Color.FromUInt32(0xFFA0A0A0);
+
+                BorderColor = Color.FromUInt32(0xFF707070);
+                BorderColorPointerOver = Color.FromUInt32(0xFFB0B0B0);
+
+                SystemAccentColor = MainColorA;
+                SystemAccentColorLight1 = ColorShift(MainColorA, 32);
+                SystemAccentColorDark1 = ColorMultiply(MainColorA, 0.8f);
+
+                NeutralAccentColor = Color.FromUInt32(0xFF808080);
+                NeutralAccentColorPointerOver = Color.FromUInt32(0xFFA0A0A0);
+                AccentColor1 = MainColorA;
+                AccentColor2 = ColorShift(MainColorB, 32);
+                AccentColor3 = ColorMultiply(MainColorB, 0.8f);
+
+                TickLineColor = Color.FromUInt32(0xFF707070);
+                BarNumberColor = Color.FromUInt32(0xFFD0D0D0);
+                FinalPitchColor = Color.FromUInt32(0xFFD0D0D0);
+                TrackBackgroundAltColor = Color.FromUInt32(0xFF404040);
+
+                WhiteKeyColorLeft = ColorMultiply(MainColorB, 0.9f);
+                WhiteKeyColorRight = MainColorB; 
+                WhiteKeyNameColor = Color.FromUInt32(0xFFFFFFFF);
+
+                CenterKeyColorLeft = ColorMultiply(ColorShift(MainColorB, 152), 0.9f);
+                CenterKeyColorRight = ColorShift(MainColorB, 152);
+                CenterKeyNameColor = MainColorB;
+
+                BlackKeyColorLeft = Color.FromUInt32(0x00000000);
+                BlackKeyColorRight = Color.FromUInt32(0x00000000);
+                BlackKeyNameColor = Color.FromUInt32(0xFFFFFFFF);
+            } else {
+                BackgroundColor = Color.FromUInt32(0xFFFFFFFF);
+                BackgroundColorPointerOver = Color.FromUInt32(0xFFF0F0F0);
+                BackgroundColorPressed = Color.FromUInt32(0xFFE0E0E0);
+                BackgroundColorDisabled = Color.FromUInt32(0xFFD0D0D0);
+
+                ForegroundColor = Color.FromUInt32(0xFF000000);
+                ForegroundColorPointerOver = Color.FromUInt32(0xFF000000);
+                ForegroundColorPressed = Color.FromUInt32(0xFF202020);
+                ForegroundColorDisabled = Color.FromUInt32(0xFF808080);
+
+                BorderColor = Color.FromUInt32(0xFF707070);
+                BorderColorPointerOver = Color.FromUInt32(0xFFB0B0B0);
+
+                SystemAccentColor = MainColorA;
+                SystemAccentColorLight1 = ColorShift(MainColorA, 32);
+                SystemAccentColorDark1 = ColorMultiply(MainColorA, 0.8f);
+
+                NeutralAccentColor = Color.FromUInt32(0xFFA7A7A7);
+                NeutralAccentColorPointerOver = Color.FromUInt32(0xFF909090);
+                AccentColor1 = MainColorA;
+                AccentColor2 = ColorShift(MainColorB, 32);
+                AccentColor3 = ColorMultiply(MainColorB, 0.8f);
+
+                TickLineColor = Color.FromUInt32(0xFFB0B0B0);
+                BarNumberColor = Color.FromUInt32(0xFFB0B0B0);
+                FinalPitchColor = Color.FromUInt32(0xFFC0C0C0);
+                TrackBackgroundAltColor = Color.FromUInt32(0xFFF0F0F0);
+
+                WhiteKeyColorLeft = Color.FromUInt32(0x00000000);
+                WhiteKeyColorRight = Color.FromUInt32(0x00000000);
+                WhiteKeyNameColor = MainColorB;
+
+                CenterKeyColorLeft = ColorShift(MainColorB, 144);
+                CenterKeyColorRight = ColorShift(MainColorB, 152);
+                CenterKeyNameColor = MainColorB;
+
+                BlackKeyColorLeft = ColorShift(MainColorB, 32);
+                BlackKeyColorRight = MainColorB;
+                BlackKeyNameColor = Color.FromUInt32(0xFFFFFFFF);
+            }
+            IsDarkMode = IsDarkModeEasy;
+        }
+
+        public static Color ColorMultiply(Color color, float ratio) {
+            return Color.FromArgb(
+                color.A,
+                (byte)((color.R * ratio) > 255 ? 255 : color.R * ratio),
+                (byte)((color.G * ratio) > 255 ? 255 : color.G * ratio),
+                (byte)((color.B * ratio) > 255 ? 255 : color.B * ratio)
+            );
+        }
+        public static Color ColorShift(Color color, int delta) {
+            return Color.FromArgb(
+                color.A,
+                (byte)((color.R + delta) > 255 ? 255 : ((color.R + delta) < 0 ? 0 : color.R + delta)),
+                (byte)((color.G + delta) > 255 ? 255 : ((color.G + delta) < 0 ? 0 : color.G + delta)),
+                (byte)((color.B + delta) > 255 ? 255 : ((color.B + delta) < 0 ? 0 : color.B + delta))
+            );
         }
 
     }

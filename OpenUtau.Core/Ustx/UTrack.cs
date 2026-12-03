@@ -24,7 +24,7 @@ namespace OpenUtau.Core.Ustx {
                 wavtool = null;
             }
             if (Render.SineRenderer.IsFallbackActive(track)) {
-                Renderer = Render.SineRenderer.RendererFor(track);
+                Renderer = Render.SineRenderer.Instance;
                 Resampler = null;
                 Wavtool = null;
                 return;
@@ -128,7 +128,7 @@ namespace OpenUtau.Core.Ustx {
             if (abbr == Format.Ustx.CLR && VoiceColorExp != null) {
                 descriptor = VoiceColorExp;
                 return true;
-            } else if (abbr == Format.Ustx.CLRY && VoiceColor2Exp != null) {
+            } else if (abbr == Format.Ustx.XSYC && VoiceColor2Exp != null) {
                 descriptor = VoiceColor2Exp;
                 return true;
             }
@@ -156,29 +156,6 @@ namespace OpenUtau.Core.Ustx {
             return list;
         }
 
-        /// <summary>
-        /// Whether a part curve looks like a vocal mode carried over from another editor, which is offered for
-        /// remapping onto a DiffSinger voice color when a project is opened. Voice color curves and any curve the
-        /// track's renderer supports (e.g. DiffSinger's velc) are this track's own expressions, not imported modes.
-        /// </summary>
-        public bool IsImportedVocalModeCurve(UCurve curve) {
-            if (curve?.descriptor == null) {
-                return false;
-            }
-            // Voice color curves are cl01, cl02, ...; an imported mode such as "Clear" (abbr "clear") is not one.
-            if (curve.abbr.Length > 2 && curve.abbr.StartsWith("cl", StringComparison.OrdinalIgnoreCase)
-                && curve.abbr.Substring(2).All(char.IsDigit)) {
-                return false;
-            }
-            if (RendererSettings?.Renderer?.SupportsExpression(curve.descriptor) == true) {
-                return false;
-            }
-            return curve.abbr != Format.Ustx.DYN && curve.abbr != Format.Ustx.PITD && curve.abbr != Format.Ustx.TENC &&
-                curve.abbr != Format.Ustx.BREC && curve.abbr != Format.Ustx.GENC && curve.abbr != Format.Ustx.VOIC &&
-                curve.abbr != Format.Ustx.SHFC && curve.abbr != Format.Ustx.CLR && curve.abbr != Format.Ustx.CLRY &&
-                curve.abbr != Format.Ustx.XSY && curve.abbr != Format.Ustx.GRWC && curve.abbr != "opec";
-        }
-
         public void OnSingerRefreshed() {
             if (Singer != null && Singer.Loaded && !SingerManager.Inst.Singers.ContainsKey(Singer.Id)) {
                 Singer = USinger.CreateMissing(Singer.Name);
@@ -190,6 +167,7 @@ namespace OpenUtau.Core.Ustx {
         public void Validate(ValidateOptions options, UProject project) {
             if (Singer != null && Singer.Found) {
                 Singer.EnsureLoaded();
+                SingerManager.Inst.MarkSingerUsed(Singer);
             }
             Pipeline.DocumentSnapshotStore.Inst.SetTrack(this);
             if (RendererSettings == null) {
@@ -198,25 +176,24 @@ namespace OpenUtau.Core.Ustx {
             RendererSettings.Validate(this);
             if (project.expressions.TryGetValue(Format.Ustx.CLR, out var descriptor)) {
                 if (VoiceColorExp == null && Singer != null && Singer.Found && Singer.Loaded) {
-                    var colors = Singer.Subbanks.Select(subbank => subbank.Color).ToHashSet();
-                    if (colors.Count > 0) {
-                        VoiceColorExp = descriptor.Clone();
-                        VoiceColorExp.options = colors.OrderBy(c => c).ToArray();
-                        VoiceColorExp.max = VoiceColorExp.options.Length - 1;
-                        VoiceColorExp.CustomDefaultValue = Math.Clamp(VoiceColorExp.CustomDefaultValue, VoiceColorExp.min, VoiceColorExp.max);
-                    }
+                    VoiceColorExp = descriptor.Clone();
+                    UpdateVoiceColorOptions(VoiceColorExp);
                 }
             }
-            if (project.expressions.TryGetValue(Format.Ustx.CLRY, out var descriptor2)) {
+            if (project.expressions.TryGetValue(Format.Ustx.XSYC, out var descriptor2)) {
                 if (VoiceColor2Exp == null && Singer != null && Singer.Found && Singer.Loaded) {
-                    var colors = Singer.Subbanks.Select(subbank => subbank.Color).ToHashSet();
-                    if (colors.Count > 0) {
-                        VoiceColor2Exp = descriptor2.Clone();
-                        VoiceColor2Exp.options = colors.OrderBy(c => c).ToArray();
-                        VoiceColor2Exp.max = VoiceColor2Exp.options.Length - 1;
-                        VoiceColor2Exp.CustomDefaultValue = Math.Clamp(VoiceColor2Exp.CustomDefaultValue, VoiceColor2Exp.min, VoiceColor2Exp.max);
-                    }
+                    VoiceColor2Exp = descriptor2.Clone();
+                    UpdateVoiceColorOptions(VoiceColor2Exp);
                 }
+            }
+        }
+
+        private void UpdateVoiceColorOptions(UExpressionDescriptor exp) {
+            var colors = Singer.Subbanks.Select(subbank => subbank.Color).ToHashSet();
+            exp.options = colors.OrderBy(c => c).ToArray();
+            exp.max = exp.options.Length - 1;
+            if (exp.max >= exp.min) {
+                exp.CustomDefaultValue = Math.Clamp(exp.CustomDefaultValue, exp.min, exp.max);
             }
         }
 

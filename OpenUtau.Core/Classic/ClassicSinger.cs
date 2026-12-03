@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using OpenUtau.Core.Ustx;
 using Serilog;
 using WanaKanaNet;
@@ -17,6 +18,7 @@ namespace OpenUtau.Classic {
         public override USingerType SingerType => voicebank.SingerType;
         public override string BasePath => voicebank.BasePath;
         public override string Author => voicebank.Author;
+        public override string Team => voicebank.Team;
         public override string Voice => voicebank.Voice;
         public override string Location => Path.GetDirectoryName(voicebank.File);
         public override string Web => voicebank.Web;
@@ -28,6 +30,8 @@ namespace OpenUtau.Classic {
         public override string Portrait => voicebank.Portrait == null ? null : Path.Combine(Location, voicebank.Portrait);
         public override float PortraitOpacity => voicebank.PortraitOpacity;
         public override int PortraitHeight => voicebank.PortraitHeight;
+        public override IReadOnlyDictionary<string, string> LipSyncPortraits => voicebank.LipSyncPortraits;
+        public override IReadOnlyDictionary<string, string> LipSyncAvatars => voicebank.LipSyncImages;
         public override string DefaultPhonemizer => voicebank.DefaultPhonemizer;
         public override string Sample => voicebank.Sample == null ? null : Path.Combine(Location, voicebank.Sample);
         public override Encoding TextFileEncoding => voicebank.TextFileEncoding;
@@ -112,6 +116,7 @@ namespace OpenUtau.Classic {
                 .Select(group => new KeyValuePair<Regex, USubbank[]>(new Regex(group.Key), group.ToArray()));
 
             var dummy = new USubbank[] { new USubbank(new Subbank()) };
+
             foreach (var otoSet in voicebank.OtoSets) {
                 var uSet = new UOtoSet(otoSet, voicebank.BasePath);
                 d.otoSets.Add(uSet);
@@ -143,12 +148,16 @@ namespace OpenUtau.Classic {
                 }
             }
 
-            foreach (var oto in d.otoMap.Values) {
-                oto.SearchTerms.Add(oto.Alias.ToLowerInvariant().Replace(" ", ""));
-                try {
-                    oto.SearchTerms.Add(WanaKana.ToRomaji(oto.Alias).ToLowerInvariant().Replace(" ", ""));
-                } catch { }
-            }
+            Task.Run(() => {
+                d.otoMap.Values
+                    .ToList()
+                    .ForEach(oto => {
+                        oto.SearchTerms.Add(oto.Alias.ToLowerInvariant().Replace(" ", ""));
+                        try {
+                            oto.SearchTerms.Add(WanaKana.ToRomaji(oto.Alias).ToLowerInvariant().Replace(" ", ""));
+                        } catch { }
+                    });
+            });
 
             // Single atomic publish: readers see either the old snapshot or this one.
             data = d;
@@ -170,6 +179,8 @@ namespace OpenUtau.Classic {
             otoWatcher?.Dispose();
             otoWatcher = null;
         }
+
+        public override bool HoldsMemory => loaded;
 
         public override void FreeMemory() {
             Log.Information($"Freeing memory for singer {Id}");
@@ -205,6 +216,42 @@ namespace OpenUtau.Classic {
             return d.otoMap.TryGetValue(phoneme, out oto);
         }
 
+        private static readonly Regex XpbNoteSuffixRegex =
+            new Regex("(?<![A-Za-z0-9])([A-G]#?-?[0-9]+)(?![0-9])", RegexOptions.Compiled);
+
+        /// <summary>Returns the ordered pitch-subbank ladder used by XPB.</summary>
+        public List<(USubbank subbank, double center)> GetPitchLadder(string color) {
+            var ladder = new List<(USubbank, double)>();
+            foreach (var subbank in data.subbanks) {
+                if ((subbank.Color ?? string.Empty) != (color ?? string.Empty)
+                    || subbank.toneSet == null || subbank.toneSet.Count == 0) {
+                    continue;
+                }
+                int parsed = ParseXpbAnchorTone(subbank.Suffix);
+                double anchor = parsed > 0 ? parsed : subbank.toneSet.Min;
+                ladder.Add((subbank, anchor));
+            }
+            ladder.Sort((a, b) => a.Item2.CompareTo(b.Item2));
+            return ladder;
+        }
+
+        private static int ParseXpbAnchorTone(string suffix) {
+            if (string.IsNullOrEmpty(suffix)) return -1;
+            foreach (Match match in XpbNoteSuffixRegex.Matches(suffix)) {
+                int tone = OpenUtau.Core.MusicMath.NameToTone(match.Groups[1].Value);
+                if (tone > 0) return tone;
+            }
+            return -1;
+        }
+
+        public bool TryGetOtoForSubbank(string phoneme, USubbank subbank, out UOto oto) {
+            oto = default;
+            if (subbank != null && data.otoMap.TryGetValue($"{subbank.Prefix}{phoneme}{subbank.Suffix}", out oto)) {
+                return true;
+            }
+            return TryGetOto(phoneme, out oto);
+        }
+
         public override Dictionary<string, UOto> GetSuggestions(string text, bool isAlias) {
             if (text != null) {
                 text = text.ToLowerInvariant().Replace(" ", "");
@@ -238,6 +285,22 @@ namespace OpenUtau.Classic {
             return string.IsNullOrEmpty(Portrait)
                 ? null
                 : File.ReadAllBytes(Portrait);
+        }
+
+        public override byte[] LoadLipSyncPortrait(string vowel) {
+            if (vowel != null && voicebank.LipSyncPortraits.TryGetValue(vowel, out var rel) && !string.IsNullOrEmpty(rel)) {
+                var path = Path.Combine(Location, rel);
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            return null;
+        }
+
+        public override byte[] LoadLipSyncAvatar(string vowel) {
+            if (vowel != null && voicebank.LipSyncImages.TryGetValue(vowel, out var rel) && !string.IsNullOrEmpty(rel)) {
+                var path = Path.Combine(Location, rel);
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            return null;
         }
     }
 }

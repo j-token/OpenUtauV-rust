@@ -17,7 +17,7 @@ namespace OpenUtau.Plugins {
         protected override Phonemizer CreatePhonemizer() {
             return new EnglishVCCVPhonemizer();
         }
-        
+
         /// <summary>
         /// Runs the phonemizer with a real UVoicePart so unotes is populated and
         /// convel is active. Returns vel values in phoneme order.
@@ -67,6 +67,7 @@ namespace OpenUtau.Plugins {
             }).ToList();
 
             var phonemizer = new EnglishVCCVPhonemizer();
+            phonemizer.Testing = true;
             phonemizer.SetSinger(singer);
             phonemizer.SetTiming(timeAxis);
             phonemizer.SetUp(groups.ToArray(), project, track);
@@ -125,7 +126,7 @@ namespace OpenUtau.Plugins {
         public void HintTest(string lyric, string hint, string[] aliases) {
             RunPhonemizeTest("en_vccv", new NoteParams[] { new NoteParams { lyric = lyric, hint = hint, tone = "C4", phonemes = SamePhonemeParams(4, 0, 0, "") } }, aliases);
         }
-        
+
 
 
         // CV onset phonemes use the current note's vel; coda (VC-) phonemes use prevVel.
@@ -160,6 +161,6 @@ namespace OpenUtau.Plugins {
             var vels = RunConvelTest("en_vccv", new[] { "a" }, new[] { duration });
             Assert.All(vels, v => Assert.Equal(expectedVel, v, precision: 1));
         }
-        
+
     }
 }

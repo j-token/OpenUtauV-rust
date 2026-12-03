@@ -1,10 +1,11 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
 using K4os.Hash.xxHash;
 using OpenUtau.Classic;
+using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Ustx;
 using Serilog;
 
@@ -13,12 +14,8 @@ namespace OpenUtau.Core.Render {
         public readonly string lyric;
         public readonly int tone;
         public readonly int tuning;
+        public readonly int diffSingerRetake;
         public readonly float adjustedTone;
-
-        /// <summary>Index of the note in the part's note list.</summary>
-        public readonly int noteIndex;
-        /// <summary>Part note index of the note this one extends with "+", or -1.</summary>
-        public readonly int extends;
 
         public readonly int position;
         public readonly int duration;
@@ -32,9 +29,8 @@ namespace OpenUtau.Core.Render {
             lyric = note.Lyric;
             tone = note.Tone;
             tuning = note.Tuning;
+            diffSingerRetake = note.DiffSingerRetake;
             adjustedTone = note.AdjustedTone;
-            noteIndex = note.Index;
-            extends = note.Extends;
 
             position = partPosition + note.Position - phrasePosition;
             duration = note.Duration;
@@ -61,7 +57,8 @@ namespace OpenUtau.Core.Render {
 
         public readonly string phoneme;
         public readonly int tone;
-        /// <summary>Index of the owning note in the part's note list, or -1.</summary>
+        // Index of the parent note in the part's note list (same as PhonemeSource.NoteIndex),
+        // not an index into RenderPhrase.notes. Map with RenderPhrase.noteIndexes.
         public readonly int noteIndex;
         public readonly double tempo;
         public readonly UTempo[] tempos;
@@ -99,9 +96,13 @@ namespace OpenUtau.Core.Render {
         /// xsy render) with the matching hash mask.
         /// </summary>
         internal RenderPhone WithOto(UOto oto) {
+            return WithOto(oto, Oto2HashMask);
+        }
+
+        internal RenderPhone WithOto(UOto oto, ulong hashMask) {
             var copy = (RenderPhone)MemberwiseClone();
             copy.oto = oto;
-            copy.hash = hash ^ Oto2HashMask;
+            copy.hash = hash ^ hashMask;
             return copy;
         }
 
@@ -191,6 +192,11 @@ namespace OpenUtau.Core.Render {
         public readonly double leadingMs;
 
         public readonly RenderNote[] notes;
+        /// <summary>
+        /// Part-level note index of each entry in <see cref="notes"/>, the same
+        /// index space as <see cref="RenderPhone.noteIndex"/>.
+        /// </summary>
+        public readonly int[] noteIndexes;
         public RenderPhone[] phones { get; private set; }
 
         public readonly float[] pitches;
@@ -202,7 +208,18 @@ namespace OpenUtau.Core.Render {
         public readonly float[] tension;
         public readonly float[] voicing;
         public readonly float[] xsy;
+        public readonly USubbank[] xpbBanks;
+        public readonly int[] xpbLowerBank;
+        public readonly float[] xpbRatio;
         public readonly Tuple<string, float[]>[] curves;//custom curves defined by renderer
+        /// <summary>
+        /// Part-absolute tick ranges whose rendered audio should be kept. Updated in
+        /// place when the brush edits the part, so the next render sees them without
+        /// rebuilding the phrase.
+        /// </summary>
+        public IReadOnlyList<(int start, int end)> preservedRanges;
+        /// <summary>True for the secondary oto render of an xsy cross-synthesis phrase.</summary>
+        internal bool isXsyVariant;
         /// <summary>
         /// The curves the expression graph drove, in the curves' own units on the pitch grid, for display.
         /// Not part of the hash.
@@ -233,14 +250,19 @@ namespace OpenUtau.Core.Render {
                 .Take(phraseEnd - phraseStart)
                 .ToList();
             var notesOf = source.Notes;
-            var uNotes = source.PhraseNotes(phraseStart, phraseEnd);
-            if (notesOf[uNotes.First()].Prev != -1
-                && notesOf[notesOf[uNotes.First()].Prev].End == notesOf[uNotes.First()].Position) {
-                uNotes.Insert(0, notesOf[uNotes.First()].Prev);
-            }
-            if (notesOf[uNotes.Last()].Next != -1
-                && notesOf[uNotes.Last()].End == notesOf[notesOf[uNotes.Last()].Next].Position) {
-                uNotes.Add(notesOf[uNotes.Last()].Next);
+            List<int> uNotes;
+            if (source.SineFallback) {
+                uNotes = phrasePhonemes.Select(phoneme => phoneme.NoteIndex).Distinct().ToList();
+            } else {
+                uNotes = source.PhraseNotes(phraseStart, phraseEnd);
+                if (notesOf[uNotes.First()].Prev != -1
+                    && notesOf[notesOf[uNotes.First()].Prev].End == notesOf[uNotes.First()].Position) {
+                    uNotes.Insert(0, notesOf[uNotes.First()].Prev);
+                }
+                if (notesOf[uNotes.Last()].Next != -1
+                    && notesOf[uNotes.Last()].End == notesOf[notesOf[uNotes.Last()].Next].Position) {
+                    uNotes.Add(notesOf[uNotes.Last()].Next);
+                }
             }
 
             singer = source.Singer;
@@ -255,6 +277,7 @@ namespace OpenUtau.Core.Render {
             notes = uNotes
                 .Select(n => new RenderNote(notesOf[n], timeAxis, source.PartPosition, position))
                 .ToArray();
+            noteIndexes = uNotes.ToArray();
             phones = phrasePhonemes
                 .Select(p => new RenderPhone(source, p, position))
                 .ToArray();
@@ -541,6 +564,39 @@ namespace OpenUtau.Core.Render {
                 }
             }
             this.curves = curves.ToArray();
+            if (source.XpbBanks != null && source.XpbCenters != null) {
+                xpbBanks = source.XpbBanks;
+                xpbLowerBank = new int[pitches.Length];
+                xpbRatio = new float[pitches.Length];
+                bool byNoteTone = source.XpbMode == 1;
+                for (int i = 0; i < pitches.Length; i++) {
+                    double tone = pitches[i] / 100.0;
+                    if (byNoteTone) {
+                        int tick = pitchStart + i * pitchInterval;
+                        int noteIndex = uNotes.FirstOrDefault(n => {
+                            var note = notesOf[n];
+                            return tick >= note.Position && tick < note.End;
+                        }, uNotes.Last());
+                        tone = notesOf[noteIndex].AdjustedTone;
+                    }
+                    if (tone <= source.XpbCenters[0]) {
+                        continue;
+                    }
+                    int lower = 0;
+                    while (lower < source.XpbCenters.Length - 1
+                        && source.XpbCenters[lower + 1] <= tone) {
+                        lower++;
+                    }
+                    xpbLowerBank[i] = lower;
+                    if (lower < source.XpbCenters.Length - 1) {
+                        double span = source.XpbCenters[lower + 1] - source.XpbCenters[lower];
+                        xpbRatio[i] = span > 1e-6
+                            ? Math.Clamp((float)((tone - source.XpbCenters[lower]) / span), 0f, 1f)
+                            : 0f;
+                    }
+                }
+            }
+            preservedRanges = source.PreservedRanges ?? Array.Empty<(int, int)>();
             drivenCurves = drivenCurveValues;
             preEffectHash = Hash(false);
             hash = Hash(true);
@@ -570,6 +626,12 @@ namespace OpenUtau.Core.Render {
                 using (var writer = new BinaryWriter(stream)) {
                     writer.Write(singer?.Id ?? string.Empty);
                     writer.Write(renderer?.ToString() ?? "");
+                    if (renderer is SineRenderer) {
+                        // The sine renderer's output depends on this preference, so it is part
+                        // of the phrase identity: turning it off has to invalidate phrases
+                        // that were rendered while it was on.
+                        writer.Write(OpenUtau.Core.Util.Preferences.Default.PlaySineWhenNoSinger);
+                    }
                     writer.Write(wavtool ?? "");
                     writer.Write(timeAxis.Timestamp);
                     foreach (var phone in phones) {
@@ -590,6 +652,11 @@ namespace OpenUtau.Core.Render {
                             foreach(var v in curve.Item2) {
                                 writer.Write(v);
                             }
+                        }
+                        if (xpbRatio != null) {
+                            foreach (var value in xpbRatio) writer.Write(value);
+                            foreach (var value in xpbLowerBank) writer.Write(value);
+                            foreach (var bank in xpbBanks) writer.Write($"{bank.Prefix}|{bank.Suffix}");
                         }
                     }
                     return XXH64.DigestOf(stream.ToArray());
@@ -613,6 +680,27 @@ namespace OpenUtau.Core.Render {
             }
             variant.phones = phones;
             variant.hash = src.hash ^ RenderPhone.Oto2HashMask;
+            variant.isXsyVariant = true;
+            return variant;
+        }
+
+        internal static RenderPhrase BuildXpbVariant(RenderPhrase src,
+                ClassicSinger singer, USubbank bank, int bankIndex) {
+            var variant = (RenderPhrase)src.MemberwiseClone();
+            var phones = new RenderPhone[src.phones.Length];
+            ulong salt = 0x5042000000000000UL
+                ^ (ulong)(bankIndex + 1) * 0x9E3779B97F4A7C15UL;
+            for (int i = 0; i < src.phones.Length; ++i) {
+                var phone = src.phones[i];
+                if (phone.oto != null
+                    && singer.TryGetOtoForSubbank(phone.oto.Phonetic ?? phone.phoneme, bank, out var oto)) {
+                    phones[i] = phone.WithOto(oto, salt);
+                } else {
+                    phones[i] = phone;
+                }
+            }
+            variant.phones = phones;
+            variant.hash = src.hash ^ salt;
             return variant;
         }
 
@@ -644,6 +732,8 @@ namespace OpenUtau.Core.Render {
                     } catch (Exception e) {
                         Log.Error(e, $"Failed to delete file {file}");
                     }
+                    // A DiffSinger take is also held in memory; drop it with its file.
+                    DiffSingerTakeStore.DeleteByFilename(file);
                 }
             }
             cacheFiles.Clear();

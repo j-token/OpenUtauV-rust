@@ -26,9 +26,12 @@ namespace OpenUtau.Core.Util {
 
         private static void Load() {
             try {
-                if (File.Exists(PathManager.Inst.NotePresetsFilePath)) {
+string path = File.Exists(PathManager.Inst.NotePresetsFilePath)
+                    ? PathManager.Inst.NotePresetsFilePath
+                    : PathManager.Inst.LegacyNotePresetsFilePath;
+                if (File.Exists(path)) {
                     Default = Json.Deserialize<SerializableNotePresets>(
-                        File.ReadAllText(PathManager.Inst.NotePresetsFilePath, Encoding.UTF8));
+                        File.ReadAllText(path, Encoding.UTF8));
                 } else {
                     Reset();
                 }
@@ -47,10 +50,10 @@ namespace OpenUtau.Core.Util {
                 new PortamentoPreset("Snap", 2, -1),
             });
             Default.VibratoPresets.AddRange(new List<VibratoPreset> {
-                new VibratoPreset("Standard", 75, 175, 25, 10, 10, 0, 0, 0),
-                new VibratoPreset("UTAU Default", 65, 180, 35, 20, 20, 0, 0, 0),
-                new VibratoPreset("UTAU Strong", 65, 210, 55, 25, 25, 0, 0, 0),
-                new VibratoPreset("UTAU Weak", 65, 165, 20, 25, 25, 0, 0, 0)
+                new VibratoPreset("Standard", 75, 175, 25, 10, 10, 0, 0, 0, 0, 0, 1, 0),
+                new VibratoPreset("UTAU Default", 65, 180, 35, 20, 20, 0, 0, 0, 0, 0, 1, 0),
+                new VibratoPreset("UTAU Strong", 65, 210, 55, 25, 25, 0, 0, 0, 0, 0, 1, 0),
+                new VibratoPreset("UTAU Weak", 65, 165, 20, 25, 25, 0, 0, 0, 0, 0, 1, 0)
             });
 
             Save();
@@ -63,7 +66,7 @@ namespace OpenUtau.Core.Util {
             public PortamentoPreset DefaultPortamento = new PortamentoPreset("Standard", 80, -40);
             public List<PortamentoPreset> PortamentoPresets = new List<PortamentoPreset> { };
             public PitchPointShape DefaultPitchShape = PitchPointShape.io;
-            public VibratoPreset DefaultVibrato = new VibratoPreset("Standard", 75, 175, 25, 10, 10, 0, 0, 0);
+            public VibratoPreset DefaultVibrato = new VibratoPreset();
             public List<VibratoPreset> VibratoPresets = new List<VibratoPreset> { };
             public bool AutoVibratoToggle = false;
             public int AutoVibratoNoteDuration = 481;
@@ -73,7 +76,7 @@ namespace OpenUtau.Core.Util {
             public string Name = "Default";
             public int PortamentoLength = 80;
             public int PortamentoStart = -40;
-            public List<PitchPoint> PitchPoints = new List<PitchPoint>(); 
+            public List<PitchPoint> PitchPoints = new List<PitchPoint>();
             public PortamentoPreset() { }
 
             public PortamentoPreset (string name, int length, int start) {
@@ -103,10 +106,12 @@ namespace OpenUtau.Core.Util {
             public float VibratoShift = 0;
             public float VibratoDrift = 0;
             public float VibratoVolLink = 0;
+            public float VibratoVariation = 0;
+            public float VibratoPitchVariation = 0;
+            public float VibratoVariationFreq = 1;
+            public int VibratoVariationSeed = 0;
 
-            public VibratoPreset() { }
-
-            public VibratoPreset(string name, float length, float period, float depth, float fadein, float fadeout, float shift, float drift, float volLink) {
+            public VibratoPreset(string name, float length, float period, float depth, float fadein, float fadeout, float shift, float drift, float volLink, float variation, float pitchVariation, float variationFrequency, int variationSeed) {
                 Name = name;
                 VibratoLength = length;
                 VibratoPeriod = period;
@@ -116,7 +121,13 @@ namespace OpenUtau.Core.Util {
                 VibratoShift = shift;
                 VibratoDrift = drift;
                 VibratoVolLink = volLink;
+                VibratoVariation = variation;
+                VibratoPitchVariation = pitchVariation;
+                VibratoVariationFreq = variationFrequency;
+                VibratoVariationSeed = variationSeed;
             }
+
+            public VibratoPreset() {}
 
             public override string ToString() => Name;
         }

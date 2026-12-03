@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.ML.OnnxRuntime;
@@ -24,7 +25,12 @@ namespace OpenUtau.Core {
 
     public class Onnx {
 
-        private static bool cudaAvailable = OS.IsLinux() && CudaGpuDetector.IsCudaAvailable() && CudaGpuDetector.IsCuDnnAvailable();
+#if ONNXRUNTIME_CUDA
+        private static readonly bool cudaAvailable = (OS.IsLinux() || OS.IsWindows()) &&
+            CudaGpuDetector.IsCudaAvailable() && CudaGpuDetector.IsCuDnnAvailable();
+#else
+        private static readonly bool cudaAvailable = false;
+#endif
 
         private static readonly Dictionary<int, OrtEpDevice> devices = initializeDevices();
 
@@ -152,10 +158,15 @@ namespace OpenUtau.Core {
 
         public static List<string> getRunnerOptions() {
             if (OS.IsWindows()) {
-                return new List<string> {
-                "CPU",
-                "DirectML"
-                };
+#if ONNXRUNTIME_CUDA
+                return cudaAvailable
+                    ? new List<string> { "CPU", "CUDA" }
+                    : new List<string> { "CPU" };
+#else
+                return devices.Count > 0
+                    ? new List<string> { "CPU", "DirectML" }
+                    : new List<string> { "CPU" };
+#endif
             } else if (OS.IsMacOS()) {
                 var options = new List<string> { "CPU" };
                 if (IsWebGpuAvailable()) {
@@ -376,20 +387,60 @@ namespace OpenUtau.Core {
             return options;
         }
 
+        /// <summary>Writes the model to a content-addressed file in the cache and returns
+        /// its path, so onnxruntime can resolve the model's external data files.</summary>
+        private static string getCachedModelPath(byte[] model) {
+            Directory.CreateDirectory(PathManager.Inst.CachePath);
+            string hash = Convert.ToHexString(SHA256.HashData(model));
+            string modelPath = Path.Combine(PathManager.Inst.CachePath, $"onnx-{hash}.onnx");
+            if (File.Exists(modelPath)) {
+                return modelPath;
+            }
+
+            string tempPath = $"{modelPath}.{Guid.NewGuid():N}.tmp";
+            try {
+                File.WriteAllBytes(tempPath, model);
+                try {
+                    File.Move(tempPath, modelPath, false);
+                } catch (IOException) when (File.Exists(modelPath)) {
+                    // Another renderer created the same content-addressed file first.
+                }
+            } finally {
+                if (File.Exists(tempPath)) {
+                    File.Delete(tempPath);
+                }
+            }
+            return modelPath;
+        }
+
+        /// <summary>Creates a session from model bytes. A model whose weights are stored as
+        /// external data cannot be loaded from memory: onnxruntime needs the model's path to
+        /// locate them, so such a model is retried from a cached file on disk.</summary>
+        private static InferenceSession createSessionFromBytes(byte[] model, Func<SessionOptions> optionsFactory) {
+            try {
+                using var options = optionsFactory();
+                return new InferenceSession(model, options);
+            } catch (Exception e) {
+                Log.Information(e, "Failed to create an inference session from model bytes, retrying from a model file.");
+            }
+            using var fileOptions = optionsFactory();
+            return new InferenceSession(getCachedModelPath(model), fileOptions);
+        }
+
         public static InferenceSession getInferenceSession(byte[] model, OnnxRunnerChoice runnerChoice = OnnxRunnerChoice.Default) {
             if (runnerChoice == OnnxRunnerChoice.CPU) {
-                return new InferenceSession(model);
+                return createSessionFromBytes(model, () => new SessionOptions());
+            }
+            if (Preferences.Default.OnnxRunner == "CUDA") {
+                return new InferenceSession(getCachedModelPath(model), getOnnxSessionOptions());
             }
             // The usings hold the SessionOptions alive across the native session creation: the
             // binding passes options.Handle as a raw pointer and never looks at options again,
             // so a GC could otherwise finalize the managed options and free the native ones
             // while the native call is still running.
             return createSession(
-                () => {
-                    using var options = getOnnxSessionOptions();
-                    return new InferenceSession(model, options);
-                },
-                () => new InferenceSession(model));
+                () => createSessionFromBytes(model, () => getOnnxSessionOptions()),
+                () => createSessionFromBytes(model, () => new SessionOptions()));
         }
 
         public static InferenceSession getInferenceSession(string modelPath, OnnxRunnerChoice runnerChoice = OnnxRunnerChoice.Default) {

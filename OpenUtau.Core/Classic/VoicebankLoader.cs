@@ -44,18 +44,7 @@ namespace OpenUtau.Classic {
 
         public IEnumerable<Voicebank> SearchAll() {
             List<Voicebank> result = new List<Voicebank>();
-            if (!Directory.Exists(basePath)) {
-                return result;
-            }
-            IEnumerable<string> files;
-            if (Preferences.Default.LoadDeepFolderSinger) {
-                files = Directory.EnumerateFiles(basePath, kCharTxt, SearchOption.AllDirectories);
-            } else {
-                // TopDirectoryOnly
-                files = Directory.GetDirectories(basePath)
-                    .SelectMany(path => Directory.EnumerateFiles(path, kCharTxt));
-            }
-            result.AddRange(files
+            result.AddRange(FindCharacterFiles()
                 .Select(filePath => {
                     try {
                         var voicebank = new Voicebank();
@@ -68,6 +57,46 @@ namespace OpenUtau.Classic {
                 })
                 .OfType<Voicebank>());
             return result;
+        }
+        public IEnumerable<string> FindCharacterFiles() {
+            if (!Directory.Exists(basePath)) {
+                return Enumerable.Empty<string>();
+            }
+            EnsureCoeiroinkCharacterFiles();
+            IEnumerable<string> files;
+            if (Preferences.Default.LoadDeepFolderSinger) {
+                files = Directory.EnumerateFiles(basePath, kCharTxt, SearchOption.AllDirectories);
+            } else {
+                files = Directory.GetDirectories(basePath)
+                    .SelectMany(path => Directory.EnumerateFiles(path, kCharTxt));
+            }
+            return files.ToList();
+        }
+
+        void EnsureCoeiroinkCharacterFiles() {
+            try {
+                var option = Preferences.Default.LoadDeepFolderSinger ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+                foreach (var dir in Directory.EnumerateDirectories(basePath, "*", option).ToList()) {
+                    if (File.Exists(Path.Combine(dir, kCharTxt)) || !Core.Coeiroink.CoeiroinkConfig.IsCoeiroinkFolder(dir)) {
+                        continue;
+                    }
+                    var config = Core.Coeiroink.CoeiroinkConfig.Load(dir);
+                    File.WriteAllText(Path.Combine(dir, kCharTxt), $"name={config.SpeakerName}{Environment.NewLine}", new UTF8Encoding(false));
+                    var yamlFile = Path.Combine(dir, kCharYaml);
+                    if (!File.Exists(yamlFile)) {
+                        var bankConfig = new VoicebankConfig() {
+                            SingerType = SingerTypeUtils.SingerTypeNames[USingerType.Coeiroink],
+                            TextFileEncoding = Encoding.UTF8.WebName,
+                            DefaultPhonemizer = typeof(Core.Coeiroink.CoeiroinkPhonemizer).FullName,
+                        };
+                        using (var stream = File.Create(yamlFile)) {
+                            bankConfig.Save(stream);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                Log.Error(e, "Failed to prepare COEIROINK voicebank files.");
+            }
         }
 
         public static void LoadVoicebank(Voicebank voicebank) {
@@ -100,6 +129,8 @@ namespace OpenUtau.Classic {
                     voicebank.SingerType = USingerType.Enunu;
                 } else if (File.Exists(dsconfigFile)) {
                     voicebank.SingerType = USingerType.DiffSinger;
+                } else if (Core.Coeiroink.CoeiroinkConfig.IsCoeiroinkFolder(dir)) {
+                    voicebank.SingerType = USingerType.Coeiroink;
                 } else if (voicebank.SingerType != USingerType.Enunu) {
                     voicebank.SingerType = USingerType.Classic;
                 }
@@ -182,11 +213,31 @@ namespace OpenUtau.Classic {
             }
             if (!string.IsNullOrWhiteSpace(bankConfig.Portrait)) {
                 bank.Portrait = bankConfig.Portrait;
-                bank.PortraitOpacity = bankConfig.PortraitOpacity;
-                bank.PortraitHeight = bankConfig.PortraitHeight;
+                bank.PortraitOpacity = bankConfig.PortraitOpacity ?? 0.67f;
+                bank.PortraitHeight = bankConfig.PortraitHeight ?? 0;
             }
+            void AddLipSync(Dictionary<string, string> map, string key, string? path) {
+                if (!string.IsNullOrWhiteSpace(path)) {
+                    map[key] = path;
+                }
+            }
+            AddLipSync(bank.LipSyncPortraits, "a", bankConfig.PortraitA);
+            AddLipSync(bank.LipSyncPortraits, "i", bankConfig.PortraitI);
+            AddLipSync(bank.LipSyncPortraits, "u", bankConfig.PortraitU);
+            AddLipSync(bank.LipSyncPortraits, "e", bankConfig.PortraitE);
+            AddLipSync(bank.LipSyncPortraits, "o", bankConfig.PortraitO);
+            AddLipSync(bank.LipSyncPortraits, "n", bankConfig.PortraitN);
+            AddLipSync(bank.LipSyncImages, "a", bankConfig.ImageA);
+            AddLipSync(bank.LipSyncImages, "i", bankConfig.ImageI);
+            AddLipSync(bank.LipSyncImages, "u", bankConfig.ImageU);
+            AddLipSync(bank.LipSyncImages, "e", bankConfig.ImageE);
+            AddLipSync(bank.LipSyncImages, "o", bankConfig.ImageO);
+            AddLipSync(bank.LipSyncImages, "n", bankConfig.ImageN);
             if (!string.IsNullOrWhiteSpace(bankConfig.Author)) {
                 bank.Author = bankConfig.Author;
+            }
+            if (!string.IsNullOrWhiteSpace(bankConfig.Team)) {
+                bank.Team = bankConfig.Team;
             }
             if (!string.IsNullOrWhiteSpace(bankConfig.Voice)) {
                 bank.Voice = bankConfig.Voice;
@@ -199,6 +250,9 @@ namespace OpenUtau.Classic {
             }
             if (!string.IsNullOrWhiteSpace(bankConfig.Sample)) {
                 bank.Sample = bankConfig.Sample;
+            }
+            if (!string.IsNullOrWhiteSpace(bankConfig.OtherInfo)) {
+                bank.OtherInfo = bankConfig.OtherInfo;
             }
             if (!string.IsNullOrWhiteSpace(bankConfig.DefaultPhonemizer)) {
                 bank.DefaultPhonemizer = bankConfig.DefaultPhonemizer;

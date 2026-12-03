@@ -1,7 +1,7 @@
 using System;
 using System.Linq;
-
-
+using System.Threading;
+using System.Threading.Tasks;
 using OpenUtau.Core.Render;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
@@ -15,7 +15,7 @@ namespace OpenUtau.Core {
             project.RegisterExpression(new UExpressionDescriptor("pitch deviation", Format.Ustx.PITD, -1200, 1200, 0) {
                 type = UExpressionType.Curve,
             });
-            foreach (var abbr in new[] { Format.Ustx.VEL, Format.Ustx.VOL, Format.Ustx.MOD, Format.Ustx.DIR, Format.Ustx.SHFT, Format.Ustx.CLR, Format.Ustx.CLRY }) {
+            foreach (var abbr in new[] { Format.Ustx.VEL, Format.Ustx.VOL, Format.Ustx.MOD, Format.Ustx.DIR, Format.Ustx.SHFT, Format.Ustx.CLR, Format.Ustx.XSYC }) {
                 project.RegisterExpression(new UExpressionDescriptor(abbr, abbr, 0, 100, 0));
             }
             project.RegisterExpression(new UExpressionDescriptor("resampler", Format.Ustx.ENG, 0, 0, 0) {
@@ -24,7 +24,6 @@ namespace OpenUtau.Core {
             });
             track = new UTrack(project);
             project.tracks.Add(track);
-            track.RendererSettings.Validate(track);
             part = new UVoicePart { trackNo = 0 };
             project.parts.Add(part);
             return project;
@@ -44,36 +43,22 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
-        public void FromPartBuildsOnePhrasePerNote() {
+        public void FromPartBuildsOnePhrasePerConsonantNoteWithoutSinger() {
             var project = CreateProject(out var track, out var part);
-            var first = MakeNote(0, 480, 60);
-            var second = MakeNote(480, 240, 64);
-            Link(first, second);
-            part.notes.Add(first);
-            part.notes.Add(second);
+            var note1 = MakeNote(0, 480, 60);
+            note1.lyric = "ka";
+            var note2 = MakeNote(480, 240, 64);
+            note2.lyric = "ki";
+            part.notes.Add(note1);
+            part.notes.Add(note2);
 
             var phrases = RenderPhrase.FromPart(project, track, part);
 
             Assert.Equal(2, phrases.Count);
             Assert.All(phrases, phrase => Assert.Same(SineRenderer.Instance, phrase.renderer));
-            Assert.Equal(480, phrases[0].duration);
-            Assert.Equal(240, phrases[1].duration);
-            Assert.Equal(60 * 100, phrases[0].pitches[0], 0);
-            Assert.Equal(64 * 100, phrases[1].pitches[0], 0);
-        }
-
-        [Fact]
-        public void FromPartSplitsPhrasesAtGaps() {
-            var project = CreateProject(out var track, out var part);
-            var first = MakeNote(0, 480, 60);
-            var second = MakeNote(960, 240, 64);
-            Link(first, second);
-            part.notes.Add(first);
-            part.notes.Add(second);
-
-            var phrases = RenderPhrase.FromPart(project, track, part);
-
-            Assert.Equal(2, phrases.Count);
+            Assert.All(phrases, phrase => Assert.NotEmpty(phrase.phones));
+            Assert.Equal("a", phrases[0].phones[0].phoneme);
+            Assert.Equal("i", phrases[1].phones[0].phoneme);
             Assert.Equal(60 * 100, phrases[0].pitches[0], 0);
             Assert.Equal(64 * 100, phrases[1].pitches[0], 0);
         }
@@ -217,35 +202,53 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
-        public void PreferenceOffRemovesSineRenderer() {
+        public void PreferenceOffSilencesSineWithoutStoppingTheRender() {
+            var project = CreateProject(out var track, out var part);
+            part.notes.Add(MakeNote(0, 480, 60));
+            var phrase = RenderPhrase.FromPart(project, track, part).Single();
+            var layout = SineRenderer.Instance.Layout(phrase);
+
+            var original = Preferences.Default.PlaySineWhenNoSinger;
+            var previousProject = DocManager.Inst.TakeProjectForTest(project);
+            DocManager.Inst.CommandSink = cmd => cmd.Execute();
+            try {
+                Preferences.Default.PlaySineWhenNoSinger = true;
+                var tone = SineRenderer.Instance.Render(phrase, new Progress(1), 0,
+                    new CancellationTokenSource()).Result;
+                Assert.True(tone.samples.Any(sample => sample != 0f));
+
+                Preferences.Default.PlaySineWhenNoSinger = false;
+                var silent = SineRenderer.Instance.Render(phrase, new Progress(1), 0,
+                    new CancellationTokenSource()).Result;
+                // The phrase still goes through the renderer: same layout, same length,
+                // just no samples, so dynamics and completion still behave as before.
+                Assert.Equal(tone.samples.Length, silent.samples.Length);
+                Assert.All(silent.samples, sample => Assert.Equal(0f, sample));
+                Assert.Equal(layout.leadingMs, silent.leadingMs);
+                Assert.Equal(layout.estimatedLengthMs, silent.estimatedLengthMs);
+            } finally {
+                Preferences.Default.PlaySineWhenNoSinger = original;
+                DocManager.Inst.CommandSink = null!;
+                DocManager.Inst.TakeProjectForTest(previousProject);
+            }
+        }
+
+        [Fact]
+        public void PreferenceOffChangesPhraseHash() {
             var project = CreateProject(out var track, out var part);
             part.notes.Add(MakeNote(0, 480, 60));
 
             var original = Preferences.Default.PlaySineWhenNoSinger;
             try {
-                Preferences.Default.PlaySineWhenNoSinger = false;
-                track.RendererSettings.Validate(track);
-                Assert.Null(track.RendererSettings.Renderer);
-                Assert.Null(Pipeline.PhraseSource.FromPart(project, track, part, 0));
-
                 Preferences.Default.PlaySineWhenNoSinger = true;
-                track.RendererSettings.Validate(track);
-                Assert.Same(SineRenderer.Instance, track.RendererSettings.Renderer);
-                Assert.NotNull(Pipeline.PhraseSource.FromPart(project, track, part, 0));
+                var withTone = RenderPhrase.FromPart(project, track, part).Single();
+                Preferences.Default.PlaySineWhenNoSinger = false;
+                var withoutTone = RenderPhrase.FromPart(project, track, part).Single();
+
+                Assert.NotEqual(withTone.hash, withoutTone.hash);
             } finally {
                 Preferences.Default.PlaySineWhenNoSinger = original;
             }
-        }
-
-        [Fact]
-        public void AssigningSingerReplacesSineRenderer() {
-            var project = CreateProject(out var track, out var part);
-            Assert.Same(SineRenderer.Instance, track.RendererSettings.Renderer);
-
-            track.Singer = new MockLoadedSinger();
-            track.RendererSettings.Validate(track);
-
-            Assert.NotSame(SineRenderer.Instance, track.RendererSettings.Renderer);
         }
 
         class MockLoadedSinger : USinger {

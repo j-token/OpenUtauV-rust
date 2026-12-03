@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
@@ -10,10 +10,12 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
 using OpenUtau.App.ViewModels;
 using OpenUtau.App.Views;
 using OpenUtau.Core;
+using OpenUtau.Core.DiffSinger;
 using OpenUtau.Core.Editing;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
@@ -39,10 +41,11 @@ namespace OpenUtau.App.Controls {
         private NoteEditState? editState;
         private Point valueTipPointerPosition;
         private Control? lastNotesCanvas;    // Last known pointer position over the notes canvas, used by keyboard shortcuts
-        private Point lastNotesCanvasPoint;  
+        private Point lastNotesCanvasPoint;
         private NoteSplitEditState? keyboardSplitState;    // Non-null while S is held down and a keyboard split is in progress
         private bool splitKeyHeld;    // True from the first S key-down until S is released, to ignore key auto-repeat
         private bool shouldOpenNotesContextMenu;
+        private UNote[] selectTargets = Array.Empty<UNote>();
 
         private bool isSelectingRange;
         private Point rangeSelectStartPoint = default;
@@ -51,6 +54,8 @@ namespace OpenUtau.App.Controls {
         private ReactiveCommand<RxVoid, RxVoid>? lyricsDialogCommand;
         private ReactiveCommand<RxVoid, RxVoid>? noteDefaultsCommand;
         private ReactiveCommand<BatchEdit, RxVoid>? noteBatchEditCommand;
+        private readonly DispatcherTimer portraitSpinTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / 30.0) };
+        private double portraitSpinAngle;
 
         private Window RootWindow => (Window)TopLevel.GetTopLevel(this)!;
 
@@ -67,6 +72,7 @@ namespace OpenUtau.App.Controls {
 
         public PianoRoll(PianoRollViewModel model) {
             InitializeComponent();
+            Loaded += (_, _) => LowPerformance.StripShadows(this);
             DataContext = ViewModel = model;
             var smoothViewport = new SmoothViewport(this);
             hScroll = smoothViewport.Scroll(HScrollBar);
@@ -77,6 +83,8 @@ namespace OpenUtau.App.Controls {
             SetPenToolIcon();
             penTool.AddHandler(PointerPressedEvent, OnToolButtonPointerPressed, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, true);
             this.LayoutUpdated += PianoRollLayoutUpdated;
+            portraitSpinTimer.Tick += (_, _) => UpdatePortraitSpin();
+            portraitSpinTimer.Start();
         }
 
         private void PianoRollLayoutUpdated(object? sender, EventArgs e) {
@@ -88,6 +96,23 @@ namespace OpenUtau.App.Controls {
             // Position at top-right of row 3, with 100px margin from right
             Canvas.SetTop(PortraitImage, 0);
             Canvas.SetLeft(PortraitImage, PortraitCanvas.Bounds.Width - PortraitImage.DesiredSize.Width - 100);
+        }
+
+        private void UpdatePortraitSpin() {
+            var notes = ViewModel?.NotesViewModel;
+            bool active = notes?.ShowPlaybackPortraitSpin == true && PlaybackClock.IsActive && !Preferences.Default.LowPerformanceMode;
+            if (active) {
+                var note = ViewModel?.PlaybackViewModel == null
+                    ? null
+                    : notes?.FindVoiceNoteAtTick(ViewModel.PlaybackViewModel.PlayPosTick);
+                portraitSpinAngle += note == null ? 1.5 : 2.5;
+                if (portraitSpinAngle >= 360) portraitSpinAngle -= 360;
+            } else {
+                portraitSpinAngle = 0;
+            }
+            if (PortraitImage.RenderTransform is RotateTransform rotate) {
+                rotate.Angle = active ? portraitSpinAngle : 0;
+            }
         }
 
         public void InitializePianoRollWindowAsync() {
@@ -133,8 +158,31 @@ namespace OpenUtau.App.Controls {
                 }
 
             });
+            ViewModel.NoteBatchEdits.Add(new MenuItemViewModel() {
+                Header = ThemeManager.GetString("pianoroll.menu.notes.harmgen"),
+                Command = ReactiveCommand.CreateFromTask(async () => {
+                    var notesVm = ViewModel?.NotesViewModel;
+                    if (notesVm?.Part == null) {
+                        return;
+                    }
+                    var dialog = new HarmGenDialog();
+                    dialog.LoadData(notesVm.Project, notesVm.Part.trackNo);
+                    await dialog.ShowDialog(RootWindow);
+                    if (dialog.Config != null) {
+                        try {
+                            var edit = new HarmGenEdit(dialog.Config);
+                            edit.Run(notesVm.Project, notesVm.Part, notesVm.Selection.ToList(), DocManager.Inst);
+                        } catch (Exception e) {
+                            var customEx = new MessageCustomizableException("Failed to run editing macro", "<translate:errors.failed.runeditingmacro>", e);
+                            DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
+                        }
+                    }
+                })
+            });
             ViewModel.NoteBatchEdits.AddRange(new List<BatchEdit>() {
                 new LoadRenderedPitch(),
+                new AutoPitchEdit(),
+                new AutoPitchEditLegacy(),
                 new RefreshRealCurves(),
                 new AddTailNote("-", "pianoroll.menu.notes.addtaildash"),
                 new AddTailNote("R", "pianoroll.menu.notes.addtailrest"),
@@ -147,6 +195,8 @@ namespace OpenUtau.App.Controls {
                 new CommonnotePaste(),
                 new FixOverlap(),
                 new BakePitch(),
+                new BakePointsToPITD(),
+                new SimplifyPitchPoints(),
                 new RandomizeTiming(),
                 new RandomizePhonemeOffset()
             }.Select(edit => new MenuItemViewModel() {
@@ -183,6 +233,7 @@ namespace OpenUtau.App.Controls {
                 new ResetVibratos(),
                 new ClearTimings(),
                 new ResetAliases(),
+                new AutoPitchUnload(),
             }.Select(edit => new MenuItemViewModel() {
                 Header = ThemeManager.GetString(edit.Name),
                 Command = noteBatchEditCommand,
@@ -218,6 +269,12 @@ namespace OpenUtau.App.Controls {
                 Header = ThemeManager.GetString("pianoroll.menu.notes.randomizetuning"),
                 Command = ReactiveCommand.Create(() => {
                     RandomizeTuning();
+                })
+            });
+            ViewModel.NoteBatchEdits.Add(new MenuItemViewModel() {
+                Header = ThemeManager.GetString("pianoroll.menu.notes.randompitd"),
+                Command = ReactiveCommand.Create(() => {
+                    RandomizePitchDeviation();
                 })
             });
             ViewModel.NoteBatchEdits.Add(new MenuItemViewModel() {
@@ -264,6 +321,12 @@ namespace OpenUtau.App.Controls {
             Focus(); // Force unfocus menu for key down events.
         }
 
+        void OnAutoPitch(object sender, RoutedEventArgs args) {
+            if (ViewModel?.NotesViewModel?.Part != null) {
+                noteBatchEditCommand?.Execute(new AutoPitchEdit()).Subscribe();
+            }
+        }
+
         // Edit menu
         void OnMenuLockPitchPoints(object sender, RoutedEventArgs args) {
             Preferences.Default.LockUnselectedNotesPitch = !Preferences.Default.LockUnselectedNotesPitch;
@@ -301,11 +364,47 @@ namespace OpenUtau.App.Controls {
             MessageBus.Current.SendMessage(new PianorollRefreshEvent("Part"));
 
         }
+        void OnMenuTikTokMode(object sender, RoutedEventArgs args) {
+            if (MainWindow == null) return;
+            bool entering = !ViewModel.IsTikTokMode;
+            ViewModel.IsTikTokMode = entering;
+            if (entering) {
+                MainWindow.EnterTikTokMode();
+            } else {
+                MainWindow.ExitTikTokMode();
+            }
+        }
+
+        void OnMenuPlaybackVerticalFollow(object sender, RoutedEventArgs args) {
+            ViewModel.NotesViewModel.ShowPlaybackVerticalFollow =
+                !ViewModel.NotesViewModel.ShowPlaybackVerticalFollow;
+        }
+        void OnMenuPlaybackNoteHighlight(object sender, RoutedEventArgs args) {
+            ViewModel.NotesViewModel.ShowPlaybackNoteHighlight =
+                !ViewModel.NotesViewModel.ShowPlaybackNoteHighlight;
+        }
+        void OnMenuPlaybackNoteBounce(object sender, RoutedEventArgs args) {
+            ViewModel.NotesViewModel.ShowPlaybackNoteBounce =
+                !ViewModel.NotesViewModel.ShowPlaybackNoteBounce;
+        }
+        void OnMenuPlaybackNoteOrbit(object sender, RoutedEventArgs args) {
+            ViewModel.NotesViewModel.ShowPlaybackNoteOrbit =
+                !ViewModel.NotesViewModel.ShowPlaybackNoteOrbit;
+        }
+        void OnMenuPlaybackPortraitSpin(object sender, RoutedEventArgs args) {
+            ViewModel.NotesViewModel.ShowPlaybackPortraitSpin =
+                !ViewModel.NotesViewModel.ShowPlaybackPortraitSpin;
+        }
+
+        void OnMenuRainbowEffect(object sender, RoutedEventArgs args) {
+            ViewModel.NotesViewModel.ShowRainbowEffect = !ViewModel.NotesViewModel.ShowRainbowEffect;
+        }
         void OnMenuUseTrackColor(object sender, RoutedEventArgs args) {
             Preferences.Default.UseTrackColor = !Preferences.Default.UseTrackColor;
             Preferences.Save();
             ViewModel.RaisePropertyChanged(nameof(ViewModel.UseTrackColor));
             MessageBus.Current.SendMessage(new PianorollRefreshEvent("TrackColor"));
+            MessageBus.Current.SendMessage(new TracksRefreshEvent());
         }
         void OnMenuFullScreen(object sender, RoutedEventArgs args) {
             RootWindow.WindowState = RootWindow.WindowState == WindowState.FullScreen
@@ -367,7 +466,7 @@ namespace OpenUtau.App.Controls {
             Preferences.Default.DetachPianoRoll ^= true;
             Preferences.Save();
             MessageBus.Current.SendMessage(new PianorollRefreshEvent("Attachment"));
-            Dispatcher.UIThread.Post(() => {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => {
                 ViewModel.RaisePropertyChanged(nameof(ViewModel.HideMenuItemVisible));
             });
         }
@@ -538,6 +637,38 @@ namespace OpenUtau.App.Controls {
             dialog.ShowDialog(RootWindow);
         }
 
+        void RandomizePitchDeviation() {
+            var notesVM = ViewModel.NotesViewModel;
+            if (notesVM.Part == null) {
+                return;
+            }
+            if (notesVM.Selection.IsEmpty) {
+                _ = MessageBox.Show(
+                    RootWindow,
+                    ThemeManager.GetString("lyrics.selectnotes"),
+                    ThemeManager.GetString("lyrics.caption"),
+                    MessageBox.MessageBoxButtons.Ok);
+                return;
+            }
+
+            var scaleDialog = new SliderDialog("Random Scale", 1, 0, 2, 0.01);
+            scaleDialog.onFinish = scale => {
+                // want multi-control dialogs
+                var freqDialog = new SliderDialog("Random Frequency", 1, 0.1, 6, 0.1);
+                freqDialog.onFinish = freq => {
+                    try {
+                        var edit = new RandomPitchDeviation((float)scale, (float)freq);
+                        edit.Run(notesVM.Project, notesVM.Part, notesVM.Selection.ToList(), DocManager.Inst);
+                    } catch (Exception e) {
+                        var customEx = new MessageCustomizableException("Failed to run editing macro", "<translate:errors.failed.runeditingmacro>", e);
+                        DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
+                    }
+                };
+                freqDialog.ShowDialog(RootWindow);
+            };
+            scaleDialog.ShowDialog(RootWindow);
+        }
+
         void LengthenCrossfade() {
             var notesVM = ViewModel.NotesViewModel;
             if (notesVM.Part == null) {
@@ -628,10 +759,25 @@ namespace OpenUtau.App.Controls {
 
         public void KeyboardPointerPressed(object sender, PointerPressedEventArgs args) {
             LyricBox?.EndEdit();
+            var element = (TrackBackground)sender;
+
+            var part = ViewModel.NotesViewModel.Part;
+            if (part != null && args.KeyModifiers.HasFlag(KeyModifiers.Shift)) {
+                var selection = ViewModel.NotesViewModel.Selection;
+                if (selection.Count > 1) {
+                    selectTargets = selection.ToArray();
+                } else {
+                    selectTargets = part.notes.ToArray();
+                }
+                var tone = ViewModel.NotesViewModel.PointToTone(args.GetPosition(element));
+                var notes = selectTargets.Where(note => note.tone == tone);
+                selection.Select(notes);
+                MessageBus.Current.SendMessage(new NotesSelectionEvent(selection));
+            }
+
             if (keyboardPlayState != null) {
                 return;
             }
-            var element = (TrackBackground)sender;
             keyboardPlayState = new KeyboardPlayState(element, ViewModel);
             keyboardPlayState.Begin(args.Pointer, args.GetPosition(element));
         }
@@ -640,6 +786,14 @@ namespace OpenUtau.App.Controls {
             if (keyboardPlayState != null) {
                 var element = (TrackBackground)sender;
                 keyboardPlayState.Update(args.Pointer, args.GetPosition(element));
+
+                var part = ViewModel.NotesViewModel.Part;
+                if (part != null && args.KeyModifiers.HasFlag(KeyModifiers.Shift)) {
+                    var tone = ViewModel.NotesViewModel.PointToTone(args.GetPosition(element));
+                    var notes = selectTargets.Where(note => note.tone == tone);
+                    ViewModel.NotesViewModel.Selection.Add(notes);
+                    MessageBus.Current.SendMessage(new NotesSelectionEvent(ViewModel.NotesViewModel.Selection));
+                }
             }
         }
 
@@ -790,14 +944,20 @@ namespace OpenUtau.App.Controls {
         }
 
         private void NotesCanvasLeftPointerPressed(Control control, PointerPoint point, PointerPressedEventArgs args) {
+            if (ViewModel.NotesViewModel.IsProtectBrush && args.KeyModifiers != cmdKey) {
+                editState = new ProtectRangeEditState(control, ViewModel, this, erase: false);
+                Cursor = ViewConstants.cursorCross;
+                return;
+            }
             EditTools tool = ViewModel.EditTool.CurrentTool;
-            // Pitch Tools (PITD)
-            if (ViewModel.EditTool.IsPitchTool) {
+            if (ViewModel.EditTool.IsPitchTool && tool != EditTools.PitchPointTool) {
                 ViewModel.NotesViewModel.DeselectNotes();
                 if (args.KeyModifiers != cmdKey) {
                     bool overwrite = ViewModel.EditTool.OverwritePitch;
                     if (tool == EditTools.DrawPitchTool) {
                         editState = new DrawPitchState(control, ViewModel, this, overwrite);
+                    } else if (tool == EditTools.DrawPitchPlusTool) {
+                        editState = new DrawPitchPlusState(control, ViewModel, this, overwrite);
                     } else if (tool == EditTools.PitchLineTool) {
                         editState = new PitchCurveState(control, ViewModel, this, PitchPreviewLine, PitchCurveState.CurveMode.Line, overwrite);
                     } else if (tool == EditTools.PitchSCurveTool) {
@@ -868,7 +1028,7 @@ namespace OpenUtau.App.Controls {
                         control, ViewModel, this, noteHitInfo.note,
                         fromStart: noteHitInfo.hitResizeAreaFromStart);
                     Cursor = ViewConstants.cursorSizeWE;
-                } else if (args.KeyModifiers == cmdKey) {
+                } else if (args.KeyModifiers == cmdKey && selectedNotes.Count > 1) {
                     ViewModel.NotesViewModel.ToggleSelectNote(noteHitInfo.note);
                 } else if (args.KeyModifiers == KeyModifiers.Shift && selectedNotes.Count > 0) {
                     ViewModel.NotesViewModel.SelectNotesUntil(noteHitInfo.note);
@@ -907,12 +1067,16 @@ namespace OpenUtau.App.Controls {
         }
 
         private void NotesCanvasRightPointerPressed(Control control, PointerPoint point, PointerPressedEventArgs args) {
+            if (ViewModel.NotesViewModel.IsProtectBrush) {
+                editState = new ProtectRangeEditState(control, ViewModel, this, erase: true);
+                Cursor = ViewConstants.cursorNo;
+                return;
+            }
             if (ViewModel.NotesContextMenuItems.Count > 0) {
                 ViewModel.NotesContextMenuItems.Clear();
             }
             var selectedNotes = ViewModel.NotesViewModel.Selection.ToList();
-            // Pitch Tools (PITD)
-            if (ViewModel.EditTool.IsPitchTool) {
+            if (ViewModel.EditTool.IsPitchTool && ViewModel.EditTool.CurrentTool != EditTools.PitchPointTool) {
                 editState = new ResetPitchState(control, ViewModel, this);
                 return;
             }
@@ -1011,6 +1175,15 @@ namespace OpenUtau.App.Controls {
                             Command = ReactiveCommand.Create(() => ViewModel.NotesViewModel.PasteSelectedParams(RootWindow)),
                             InputGesture = new KeyGesture(Key.V, KeyModifiers.Alt),
                         });
+                        if (ViewModel.NotesViewModel.Part is { } part &&
+                            ViewModel.NotesViewModel.Project.tracks[part.trackNo].RendererSettings.Renderer is DiffSingerRenderer) {
+                            ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
+                                Header = ThemeManager.GetString("pianoroll.menu.notes.regeneratediffsinger"),
+                                Command = noteBatchEditCommand,
+                                CommandParameter = new RegenerateDiffSingerPhrase(),
+                                InputGesture = new KeyGesture(Key.R, KeyModifiers.Control | KeyModifiers.Shift),
+                            });
+                        }
                         ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
                             Header = ThemeManager.GetString("pianoroll.menu.notes"),
                             Items = ViewModel.NoteBatchEdits.ToArray(),
@@ -1043,6 +1216,13 @@ namespace OpenUtau.App.Controls {
                             Header = ThemeManager.GetString("context.note.clearcache"),
                             Command = ViewModel.ClearPhraseCacheCommand,
                         });
+                        if (ViewModel.NotesViewModel.IsDiffSinger && Preferences.Default.DiffSingerTakeLock) {
+                            ViewModel.NotesContextMenuItems.Add(new MenuItemViewModel() {
+                                Header = ThemeManager.GetString("context.note.reroll"),
+                                Command = ViewModel.RerollTakeLockCommand,
+                                CommandParameter = hitInfo,
+                            });
+                        }
                         shouldOpenNotesContextMenu = true;
                         return;
                     }
@@ -1104,7 +1284,7 @@ namespace OpenUtau.App.Controls {
                 ViewModel.NotesViewModel.SelectableNote = null;
             }
             // Mouse cursor changes
-            if (ViewModel.EditTool.IsMatch([EditTools.DrawPitchTool, EditTools.PitchLineTool, EditTools.PitchSCurveTool, EditTools.PitchSineWaveTool, EditTools.PitchSmoothenTool, EditTools.EraserTool]) && args.KeyModifiers != cmdKey) {
+            if (ViewModel.EditTool.IsMatch([EditTools.DrawPitchTool, EditTools.DrawPitchPlusTool, EditTools.PitchLineTool, EditTools.PitchSCurveTool, EditTools.PitchSineWaveTool, EditTools.PitchSmoothenTool, EditTools.EraserTool]) && args.KeyModifiers != cmdKey) {
                 Cursor = null;
                 return;
             }
@@ -1188,8 +1368,21 @@ namespace OpenUtau.App.Controls {
                 editState = null;
                 Cursor = null;
             }
+            var notesVm = ViewModel.NotesViewModel;
+            if (notesVm?.Part != null) {
+                var panelHitInfo = notesVm.HitTest.HitTestPhonemePanel(point);
+                if (panelHitInfo.hit) {
+                    LyricBox?.Show(notesVm.Part,
+                        new LyricBoxNotePhonemes(
+                            panelHitInfo.note, panelHitInfo.leading!,
+                            panelHitInfo.groupPhonemes!, panelHitInfo.phonemes!,
+                            panelHitInfo.indices!, panelHitInfo.text),
+                        panelHitInfo.text);
+                    return;
+                }
+            }
             var noteHitInfo = ViewModel.NotesViewModel.HitTest.HitTestNote(point);
-            if (noteHitInfo.hitBody && ViewModel?.NotesViewModel?.Part != null && args.KeyModifiers == KeyModifiers.None) {
+            if (noteHitInfo.hitBody && ViewModel?.NotesViewModel?.Part != null) {
                 var note = noteHitInfo.note;
                 LyricBox?.Show(ViewModel.NotesViewModel.Part, new LyricBoxNote(note), note.lyric);
             }
@@ -1394,14 +1587,6 @@ namespace OpenUtau.App.Controls {
                         var singer = ViewModel.NotesViewModel.Project.tracks[ViewModel.NotesViewModel.Part.trackNo].Singer;
                         if (Preferences.Default.OtoEditor == 1 && !string.IsNullOrEmpty(Preferences.Default.VLabelerPath)) {
                             Integrations.VLabelerClient.Inst.GotoOto(singer, hitAliasInfo.phoneme.oto);
-                        } else if (Preferences.Default.OtoEditor == 2 && Integrations.SetParamClient.IsAvailable
-                            && hitAliasInfo.phoneme.oto != null) {
-                            try {
-                                await Integrations.SetParamClient.OpenAsync(
-                                    ViewModel.NotesViewModel.Project, singer, hitAliasInfo.phoneme.oto);
-                            } catch (Exception e) {
-                                _ = MessageBox.ShowError(RootWindow, e);
-                            }
                         } else {
                             if (MainWindow != null) {
                                 await MainWindow.OpenSingersWindowAsync();
@@ -1636,6 +1821,14 @@ namespace OpenUtau.App.Controls {
                 return;
             }
 
+            if (args.Key == Key.R && args.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift)) {
+                var part = notesVm.Part;
+                if (part != null && notesVm.Selection.Count > 0) {
+                    noteBatchEditCommand?.Execute(new RegenerateDiffSingerPhrase()).Subscribe();
+                }
+                args.Handled = true;
+                return;
+            }
             if (args.Key == Key.R && args.KeyModifiers == KeyModifiers.Control) {
                 var project = DocManager.Inst.Project;
                 var part = notesVm.Part;
@@ -1645,6 +1838,16 @@ namespace OpenUtau.App.Controls {
                     noteBatchEditCommand?.Execute(new LoadRenderedPitch()).Subscribe();
                 }
 
+                args.Handled = true;
+                return;
+            }
+            if (args.Key == Key.E && args.KeyModifiers == cmdKey) {
+                noteBatchEditCommand?.Execute(new AutoPitchEdit()).Subscribe();
+                args.Handled = true;
+                return;
+            }
+            if (args.Key == Key.T && args.KeyModifiers == cmdKey) {
+                noteBatchEditCommand?.Execute(new AutoPitchEditLegacy()).Subscribe();
                 args.Handled = true;
                 return;
             }
@@ -1696,13 +1899,18 @@ namespace OpenUtau.App.Controls {
                     case Key.D5: ViewModel.ToolIndex = 4; return true;
                 }
             }
+            if (isBoth) {
+                switch (args.Key) {
+                    case Key.D1: ViewModel.ToolIndex = 6; return true;
+                }
+            }
             if (isShift) {
                 switch (args.Key) {
                     case Key.D1: ViewModel.ToolIndex = 5; return true;
-                    case Key.D2: ViewModel.ToolIndex = 6; return true;
-                    case Key.D3: ViewModel.ToolIndex = 7; return true;
-                    case Key.D4: ViewModel.ToolIndex = 8; return true;
-                    case Key.D5: ViewModel.ToolIndex = 9; return true;
+                    case Key.D2: ViewModel.ToolIndex = 7; return true;
+                    case Key.D3: ViewModel.ToolIndex = 8; return true;
+                    case Key.D4: ViewModel.ToolIndex = 9; return true;
+                    case Key.D5: ViewModel.ToolIndex = 10; return true;
                 }
             }
             if (isAlt) {
@@ -1755,8 +1963,9 @@ namespace OpenUtau.App.Controls {
                     if (isAlt) {
                         if (RootWindow is PianoRollDetachedWindow) {
                             RootWindow.Hide();
+                            return true;
                         }
-                        return true;
+                        return false;
                     }
                     break;
                 case Key.F11:

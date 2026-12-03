@@ -26,15 +26,16 @@ namespace OpenUtau.Classic {
             this.filePath = filePath;
             name = Path.GetRelativePath(basePath, filePath);
             osEncoding = OS.IsWindows() ? Encoding.GetEncoding(0) : Encoding.UTF8;
+            string ext = Path.GetExtension(filePath).ToLower();
             winePath = Preferences.Default.WinePath;
-            useWine = !string.IsNullOrEmpty(winePath);
+            useWine = !OS.IsWindows() && !string.IsNullOrEmpty(winePath) && (ext == ".exe" || ext == ".bat");
         }
 
         public float[] Concatenate(List<ResamplerItem> resamplerItems, string tempPath, CancellationTokenSource cancellation) {
             if (cancellation.IsCancellationRequested) {
                 return null;
             }
-            //The builtin worldline and Linux/MacOS resamplers can't be
+//The builtin worldline and Linux/MacOS resamplers can't be
             //called from bat script, so we need to call it directly from C#
             //The wavtool cuts the phrase short at a phone with no wav, and the result is cached,
             //so leave rather than cat an ending that plays silent until the note is edited.
@@ -222,7 +223,16 @@ namespace OpenUtau.Classic {
             return windowsPath;
         }
 
-        public void CheckPermissions() { }
+        [DllImport("libc", SetLastError = true)]
+        private static extern int chmod(string pathname, int mode);
+
+        public void CheckPermissions() {
+            if (OS.IsWindows() || !File.Exists(filePath)) {
+                return;
+            }
+            int mode = (7 << 6) | (5 << 3) | 5;
+            chmod(filePath, mode);
+        }
 
         public override string ToString() => name;
     }

@@ -43,7 +43,7 @@ namespace OpenUtau.Classic {
             Ustx.DYN,
             Ustx.PITD,
             Ustx.CLR,
-            Ustx.CLRY,
+            Ustx.XSYC,
             Ustx.XSY,
             Ustx.SHFT,
             Ustx.VEL,
@@ -85,12 +85,9 @@ namespace OpenUtau.Classic {
                 phrase.AddCacheFile(wavPath);
                 string progressInfo = $"Track {trackNo + 1}: {this} {string.Join(" ", phrase.phones.Select(p => p.phoneme))}";
                 progress.Complete(0, progressInfo);
-                var cacheLock = Renderers.GetCacheLock(wavPath);
-                lock (cacheLock) {
-                    if (File.Exists(wavPath)) {
-                        using (var waveStream = Wave.OpenFile(wavPath)) {
-                            result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
-                        }
+                if (File.Exists(wavPath)) {
+                    using (var waveStream = Wave.OpenFile(wavPath)) {
+                        result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
                     }
                 }
                 if (result.samples == null) {
@@ -190,14 +187,14 @@ namespace OpenUtau.Classic {
                     }
                     AddDirects(phrase, resamplerItems, result);
                     if (result.samples != null) {
-                        // Synchronous: a detached write races a subsequent cold re-render's read.
-                        try {
-                            lock (cacheLock) {
-                                Wave.WriteMono16Wav(wavPath, result.samples);
+                        var samplesCopy = (float[])result.samples.Clone();
+                        Task.Run(() => {
+                            try {
+                                Wave.WriteMono16Wav(wavPath, samplesCopy);
+                            } catch (Exception e) {
+                                Serilog.Log.Error(e, $"Failed to write cache file: {wavPath}");
                             }
-                        } catch (Exception e) {
-                            Serilog.Log.Error(e, $"Failed to write cache file: {wavPath}");
-                        }
+                        });
                     }
                 }
                 progress.Complete(phrase.phones.Length, progressInfo);

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -185,7 +185,7 @@ namespace OpenUtau.Core.DiffSinger{
                 .AsTensor<float>();
 
             //Variance Predictor
-            var pitch = DiffSingerUtils.SampleCurve(phrase, phrase.pitches, 0, frameMs, totalFrames, headFrames, tailFrames, 
+            var pitch = DiffSingerUtils.SampleCurve(phrase, phrase.pitches, 0, frameMs, totalFrames, headFrames, tailFrames,
                 x => x * 0.01).Select(f => (float)f).ToArray();
             var toneShift = DiffSingerUtils.SampleCurve(phrase, phrase.toneShift, 0, frameMs, totalFrames, headFrames, tailFrames,
                 x => x * 0.01).Select(f => (float)f).ToArray();
@@ -263,17 +263,36 @@ namespace OpenUtau.Core.DiffSinger{
                 // Speaker embedding is a retake-able frame-level condition.
                 AddVarianceInput(NamedOnnxValue.CreateFromTensor("spk_embed", spkEmbedTensor), includeInPatchKey: false);
             }
+            // This value is only part of cache keys. The model has no seed input, but a
+            // new retake must not reuse tensors produced before the regeneration.
+            var retakeVersion = DiffSingerUtils.RetakeHash(phrase);
+            variancePatchInputs.Add(NamedOnnxValue.CreateFromTensor(
+                "diffsinger_retake",
+                new DenseTensor<int>(new[] { retakeVersion }, new[] { 1 }, false)));
             ulong? variancePatchKey = null;
-            if (Preferences.Default.DiffSingerTensorCache &&
-                Preferences.Default.DiffSingerVarianceLocalPitchPatch) {
+            // Take lock needs the previous prediction even when the standalone patch
+            // preference is off, otherwise a pitch edit re-rolls the whole phrase's
+            // variance and there is nothing local for the acoustic take to keep.
+            bool localVariancePatch = Preferences.Default.DiffSingerTakeLock ||
+                (Preferences.Default.DiffSingerTensorCache && Preferences.Default.DiffSingerVarianceLocalPitchPatch);
+            if (localVariancePatch) {
                 var baseHash = new DiffSingerCache(varianceHash, variancePatchInputs).Hash;
                 variancePatchKey = DiffSingerVariancePatch.BuildStateKey(baseHash, phrase.position, phrase.end);
             }
+            var patchStateCache = variancePatchKey.HasValue
+                ? new DiffSingerCache(
+                    variancePatchKey.Value,
+                    DiffSingerVariancePatch.BuildStateCacheKeyInputs())
+                : null;
+            phrase.AddCacheFile(patchStateCache?.Filename);
             // Cache the final pipeline result in a separate namespace from raw predictor outputs.
             var resultCacheInputs = new List<NamedOnnxValue>(varianceInputs) {
                 NamedOnnxValue.CreateFromTensor(
                     "result_cache_version",
-                    new DenseTensor<long>(new long[] { 1 }, new int[] { 1 }, false)),
+                    new DenseTensor<long>(new long[] { 2 }, new int[] { 1 }, false)),
+                NamedOnnxValue.CreateFromTensor(
+                    "diffsinger_retake",
+                    new DenseTensor<int>(new[] { retakeVersion }, new[] { 1 }, false)),
             };
             var resultCache = Preferences.Default.DiffSingerTensorCache
                 ? new DiffSingerCache(varianceHash, resultCacheInputs)
@@ -282,15 +301,26 @@ namespace OpenUtau.Core.DiffSinger{
             if (cachedOutputs != null) {
                 var cachedResult = ParseVarianceResult(cachedOutputs, frameMs, headFrames, tailFrames, totalFrames);
                 if (variancePatchKey.HasValue) {
-                    variancePatchStates.Set(
-                        variancePatchKey.Value,
-                        new VariancePatchState(pitch, speakerEmbed, cachedResult));
+                    var resultState = new VariancePatchState(pitch, speakerEmbed, cachedResult);
+                    variancePatchStates.Set(variancePatchKey.Value, resultState);
+                    SavePatchState(patchStateCache, resultState);
                 }
                 return cachedResult;
             }
             VariancePatchState? previous = null;
             bool[]? retakeMask = null;
-            if (variancePatchKey.HasValue && variancePatchStates.TryGetValue(variancePatchKey.Value, out var cachedState) &&
+            VariancePatchState? cachedState = null;
+            if (variancePatchKey.HasValue &&
+                !variancePatchStates.TryGetValue(variancePatchKey.Value, out cachedState)) {
+                TryLoadPatchState(
+                    patchStateCache,
+                    frameMs,
+                    headFrames,
+                    tailFrames,
+                    totalFrames,
+                    out cachedState);
+            }
+            if (cachedState != null &&
                 DiffSingerVariancePatch.IsMetadataCompatible(cachedState.result, new VarianceResult {
                     frameMs = frameMs,
                     headFrames = headFrames,
@@ -378,11 +408,34 @@ namespace OpenUtau.Core.DiffSinger{
                 phrase.AddCacheFile(resultCache.Filename);
             }
             if (variancePatchKey.HasValue) {
-                variancePatchStates.Set(
-                    variancePatchKey.Value,
-                    new VariancePatchState(pitch, speakerEmbed, result));
+                var nextState = new VariancePatchState(pitch, speakerEmbed, result);
+                variancePatchStates.Set(variancePatchKey.Value, nextState);
+                SavePatchState(patchStateCache, nextState);
             }
             return result;
+        }
+
+        static void SavePatchState(DiffSingerCache? cache, VariancePatchState state) {
+            if (cache == null) {
+                return;
+            }
+            cache.Save(DiffSingerVariancePatch.BuildStateCacheOutputs(state));
+        }
+
+        static bool TryLoadPatchState(
+            DiffSingerCache? cache,
+            float frameMs,
+            int headFrames,
+            int tailFrames,
+            int totalFrames,
+            out VariancePatchState state) {
+            state = null!;
+            if (cache?.Load() is not { } outputs ||
+                !DiffSingerVariancePatch.TryParseStateCacheOutputs(
+                    outputs, frameMs, headFrames, tailFrames, totalFrames, out state)) {
+                return false;
+            }
+            return true;
         }
 
         VarianceResult ParseVarianceResult(

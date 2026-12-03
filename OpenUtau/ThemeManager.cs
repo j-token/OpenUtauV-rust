@@ -1,10 +1,12 @@
 ﻿using System.Collections.Generic;
+using System;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
 using OpenUtau.App.Controls;
+using OpenUtau.App.ViewModels;
 using OpenUtau.Core.Util;
 using ReactiveUI;
 
@@ -12,6 +14,9 @@ namespace OpenUtau.App {
     class ThemeChangedEvent { }
 
     class ThemeManager {
+        static readonly string[] builtInThemes = [
+            "Light", "Dark", "Dark_New", "SynthV", "Light Breeze", "Neapolitan", "Dark Teal", "Graphite", "Ice", "Silver",
+        ];
         public static bool IsDarkMode = false;
         public static IBrush ForegroundBrush = Brushes.Black;
         public static IBrush BackgroundBrush = Brushes.White;
@@ -35,6 +40,9 @@ namespace OpenUtau.App {
         public static IPen AccentPen3 = new Pen(Brushes.White);
         public static IPen AccentPen3Thick = new Pen(Brushes.White);
         public static IBrush AccentBrush3Semi = Brushes.Gray;
+        public static IBrush ThemeAccentBrush = Brushes.White;
+        public static IBrush ThemeAccentLightBrush = Brushes.White;
+        public static IBrush ThemeAccentDarkBrush = Brushes.White;
         public static IBrush TickLineBrushLow = Brushes.Black;
         public static IBrush BarNumberBrush = Brushes.Black;
         public static IPen BarNumberPen = new Pen(Brushes.White);
@@ -75,12 +83,30 @@ namespace OpenUtau.App {
                 new TrackColor("Light Blue2", "#1976D2", "#0D47A1", "#2196F3", "#90CBF9"),
                 new TrackColor("Blue2", "#3949AB", "#283593", "#5C6BC0", "#AEB5E0"),
                 new TrackColor("Purple2", "#7B1FA2", "#4A148C", "#AB47BC", "#D5A3DE"),
+                new TrackColor("Cyan", "#26C6DA", "#00ACC1", "#80DEEA", "#B2EBF2"),
+                new TrackColor("Teal", "#26A69A", "#00897B", "#80CBC4", "#B2DFDB"),
+                new TrackColor("Rose", "#F06292", "#C34278", "#F8BBD0", "#FCE4EC"),
+                new TrackColor("Amber", "#FFC107", "#E8950B", "#FFD54F", "#FFE082"),
+                new TrackColor("Mint", "#80CBC4", "#42A79D", "#B2DFDB", "#E0F2F1"),
+                new TrackColor("Indigo", "#5C6BC0", "#3643A6", "#9FA8DA", "#C5CAE9"),
+                new TrackColor("Deep Purple", "#7E57C2", "#5E35B1", "#B39DDB", "#D1C4E9"),
+                new TrackColor("Brown", "#8D6E63", "#6D4C41", "#BCAAA4", "#D7CCC8"),
+                new TrackColor("Blue Grey", "#78909C", "#546E7A", "#B0BEC5", "#CFD8DC"),
+                new TrackColor("Lime", "#9CCC65", "#7CB342", "#C5E1A5", "#DCEDC8"),
+                new TrackColor("Deep Orange", "#FF7043", "#F4511E", "#FFAB91", "#FFCCBC"),
             };
+        private static readonly Dictionary<string, TrackColor> trackColorsByName =
+            TrackColors.ToDictionary(c => c.Name, StringComparer.Ordinal);
 
         public static List<string> GetAvailableThemes() {
             Colors.CustomTheme.ListThemes();
-            return ["Light", "Dark", ..Colors.CustomTheme.Themes.Select(v => v.Key)];
+            return [
+                ..builtInThemes,
+                ..Colors.CustomTheme.Themes.Keys.Where(name => !builtInThemes.Contains(name)),
+            ];
         }
+
+        public static bool IsBuiltInTheme(string themeName) => builtInThemes.Contains(themeName);
 
         public static void LoadTheme() {
             if (Application.Current == null) {
@@ -137,6 +163,15 @@ namespace OpenUtau.App {
             if (resDict.TryGetResource("AccentBrush3Semi", themeVariant, out outVar)) {
                 AccentBrush3Semi = (IBrush)outVar!;
             }
+            if (resDict.TryGetResource("ThemeAccentBrush", themeVariant, out outVar)) {
+                ThemeAccentBrush = (IBrush)outVar!;
+            }
+            if (resDict.TryGetResource("ThemeAccentLightBrush", themeVariant, out outVar)) {
+                ThemeAccentLightBrush = (IBrush)outVar!;
+            }
+            if (resDict.TryGetResource("ThemeAccentDarkBrush", themeVariant, out outVar)) {
+                ThemeAccentDarkBrush = (IBrush)outVar!;
+            }
             if (resDict.TryGetResource("TickLineBrushLow", themeVariant, out outVar)) {
                 TickLineBrushLow = (IBrush)outVar!;
             }
@@ -155,9 +190,11 @@ namespace OpenUtau.App {
                 RealCurveStrokeBrush = (IBrush)outVar!;
                 RealCurvePen = new Pen(RealCurveStrokeBrush, 2, DashStyle.Dash);
             }
+            SetPianorollAccent();
             SetKeyboardBrush();
             TextLayoutCache.Clear();
             MessageBus.Current.SendMessage(new ThemeChangedEvent());
+            MessageBus.Current.SendMessage(new NotesRefreshEvent());
         }
 
         public static void ChangePianorollColor(string color) {
@@ -174,9 +211,35 @@ namespace OpenUtau.App {
                 resDict["SelectedTrackAccentDarkBrush"] = tcolor.AccentColorDark;
                 resDict["SelectedTrackCenterKeyBrush"] = tcolor.AccentColorCenterKey;
 
+                SetPianorollAccent();
                 SetKeyboardBrush();
             } catch { }
             MessageBus.Current.SendMessage(new ThemeChangedEvent());
+            MessageBus.Current.SendMessage(new NotesRefreshEvent());
+        }
+        private static void SetPianorollAccent() {
+            if (Application.Current == null) {
+                return;
+            }
+            IResourceDictionary resDict = Application.Current.Resources;
+            var themeVariant = ThemeVariant.Default;
+            if (Preferences.Default.UseTrackColor &&
+                resDict.TryGetResource("SelectedTrackAccentBrush", themeVariant, out var accent) &&
+                resDict.TryGetResource("SelectedTrackAccentLightBrush", themeVariant, out var accentLight) &&
+                resDict.TryGetResource("SelectedTrackAccentLightBrushSemi", themeVariant, out var accentLightSemi) &&
+                resDict.TryGetResource("SelectedTrackAccentDarkBrush", themeVariant, out var accentDark)) {
+                resDict["PianorollAccentBrush"] = accent;
+                resDict["PianorollAccentLightBrush"] = accentLight;
+                resDict["PianorollAccentLightBrushSemi"] = accentLightSemi;
+                resDict["PianorollAccentDarkBrush"] = accentDark;
+            } else {
+                resDict["PianorollAccentBrush"] = ThemeAccentBrush;
+                resDict["PianorollAccentLightBrush"] = ThemeAccentLightBrush;
+                if (resDict.TryGetResource("ThemeAccentLightBrushSemi", themeVariant, out var themeAccentLightSemi)) {
+                    resDict["PianorollAccentLightBrushSemi"] = themeAccentLightSemi;
+                }
+                resDict["PianorollAccentDarkBrush"] = ThemeAccentDarkBrush;
+            }
         }
         private static void SetKeyboardBrush() {
             if (Application.Current == null) {
@@ -289,10 +352,9 @@ namespace OpenUtau.App {
         }
 
         public static TrackColor GetTrackColor(string name) {
-            if (TrackColors.Any(c => c.Name == name)) {
-                return TrackColors.First(c => c.Name == name);
-            }
-            return TrackColors.First(c => c.Name == "Blue");
+            return trackColorsByName.TryGetValue(name ?? string.Empty, out var color)
+                ? color
+                : trackColorsByName["Blue"];
         }
     }
 

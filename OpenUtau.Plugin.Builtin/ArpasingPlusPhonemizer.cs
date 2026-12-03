@@ -1411,12 +1411,12 @@ namespace OpenUtau.Plugin.Builtin {
         };
 
         private readonly Dictionary<string, string[]> vcConsonantFallbacks = new Dictionary<string, string[]> {
-            { "b", new[] { "p", "d" } },
+            { "b", new[] { "p", "d", "v" } },
             { "ch", new[] { "t", "k", "q", "p", "g" } },
             { "d", new[] { "p", "b", "g" } },
             { "dh", new[] { "d", "v"} },
             { "dx", new[] { "d", "t", "r" } },
-            { "f", new[] { "s", "th" } },
+            { "f", new[] { "s", "p", "th" } },
             { "g", new[] { "k", "p", "b" } },
             { "hh", new[] { "f", "th" } },
             { "jh", new[] { "d", "b", "g" } },
@@ -1441,11 +1441,11 @@ namespace OpenUtau.Plugin.Builtin {
 
         // CC FALLBACKS
         private readonly Dictionary<string, string[]> ccConsonant1Fallbacks = new Dictionary<string, string[]> {
-            { "b", new[] { "p", "d" } },
+            { "b", new[] { "p", "d", "v" } },
             { "d", new[] { "p", "b", "g" } },
             { "dh", new[] { "d", "v"} },
             { "dx", new[] { "d", "t", "r" } },
-            { "f", new[] { "s", "th" } },
+            { "f", new[] { "s", "p", "th" } },
             { "g", new[] { "k", "p", "b" } },
             { "hh", new[] { "f", "th" } },
             { "k", new[] { "g", "d", "t" } },
@@ -1468,7 +1468,7 @@ namespace OpenUtau.Plugin.Builtin {
         };
 
         private readonly Dictionary<string, string[]> ccConsonant2Fallbacks = new Dictionary<string, string[]> {
-            { "b", new[] { "p", "d" } },
+            { "b", new[] { "p", "d", "v" } },
             { "ch", new[] { "sh", "jh"} },
             { "d", new[] { "p", "d", "v" } },
             { "dh", new[] { "d", "v"} },

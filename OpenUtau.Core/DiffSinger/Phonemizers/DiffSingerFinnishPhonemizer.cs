@@ -9,14 +9,14 @@ namespace OpenUtau.Core.G2p {
             ["a", "e", "i", "o", "u", "y", "ae", "oe", "ng", "sh", "m", "n", "p", "t", "d", "k", "s", "h", "v", "l", "j", "r", "f", "b", "g", "z"];
 
         // These work differently for long consonants
-        private readonly string[] specialDoubles = 
+        private readonly string[] specialDoubles =
             ["p", "t", "d", "k", "b", "g"];
-        
-        private readonly string[] vowels = 
+
+        private readonly string[] vowels =
             ["a", "e", "i", "o", "u", "y", "ae", "oe"];
-        
+
         public bool IsGlide(string symbol) => false; // Probably not important I hope
-        
+
         public bool IsValidSymbol(string symbol) => phonemeTable.Contains(symbol);
 
         public bool IsVowel(string symbol) => vowels.Contains(symbol);
@@ -45,7 +45,7 @@ namespace OpenUtau.Core.G2p {
         private string[]? Predict(string grapheme) {
             List<string> phonemes = new List<string>();
             string phonemePart = "";
-            
+
             int stringIndex = 0;
             foreach (var c in grapheme) {
 
@@ -70,7 +70,7 @@ namespace OpenUtau.Core.G2p {
                         phonemePart += c;
                         break;
                 }
-                
+
                 // If we're at the end of the string we should add whatever we have if we can
                 if (phonemePart != "" && stringIndex >= grapheme.Length - 1 && CountMatches(phonemePart) > 0) {
                     phonemes.Add(phonemePart);
@@ -89,7 +89,7 @@ namespace OpenUtau.Core.G2p {
                     continue;
                 }
             }
-            
+
             // Next we parse out the special doubles
             List<string> finalPhonemes = new List<string>();
             int index = 0;
@@ -101,7 +101,7 @@ namespace OpenUtau.Core.G2p {
                 finalPhonemes.Add(phonemes[index]);
                 index++;
             }
-                        
+
             return (finalPhonemes.Count == 0) ? null : finalPhonemes.ToArray();
         }
     }
@@ -111,11 +111,11 @@ namespace OpenUtau.Core.DiffSinger {
     [Phonemizer("DiffSinger Finnish Phonemizer", "DIFFS FI", "Superbox", "FI")]
     public class DiffSingerFinnishPhonemizer : DiffSingerG2pPhonemizer {
         protected override string GetDictionaryName() => "dsdict-fi.yaml";
-        
+
         public override string GetLangCode() => "fi";
 
         protected override IG2p LoadBaseG2p() => new DiffSingerFinnishPhonemizerG2p();
-        
+
         protected override string[] GetBaseG2pVowels() => new string[] {
             "a", "e", "i", "o", "u", "y", "ae", "oe"
         };

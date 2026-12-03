@@ -10,8 +10,8 @@ using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using ReactiveUI;
-using ReactiveUI.Primitives;
 using ReactiveUI.SourceGenerators;
+using ReactiveUI.Primitives;
 
 namespace OpenUtau.App.ViewModels {
     public class PartsContextMenuArgs {
@@ -69,8 +69,8 @@ namespace OpenUtau.App.ViewModels {
         ///0: welcome page, 1: tracks page
         /// </summary>
         [Reactive] public partial int Page { get; set; } = 0;
-        public ObservableCollectionExtended<RecentFileInfo> RecentFiles { get; } = new ObservableCollectionExtended<RecentFileInfo>();
-        public ObservableCollectionExtended<RecentFileInfo> TemplateFiles { get; } = new ObservableCollectionExtended<RecentFileInfo>();
+        ObservableCollectionExtended<RecentFileInfo> RecentFiles { get; } = new ObservableCollectionExtended<RecentFileInfo>();
+        ObservableCollectionExtended<RecentFileInfo> TemplateFiles { get; } = new ObservableCollectionExtended<RecentFileInfo>();
         [Reactive] public partial bool HasRecovery { get; set; } = false;
         [Reactive] public partial string RecoveryPath { get; set; } = String.Empty;
         [Reactive] public partial string RecoveryString { get; set; } = String.Empty;
@@ -89,14 +89,7 @@ namespace OpenUtau.App.ViewModels {
 
         [Reactive] public partial string ClearCacheHeader { get; set; }
         public bool ProjectSaved => !string.IsNullOrEmpty(DocManager.Inst.Project.FilePath) && DocManager.Inst.Project.Saved;
-        public string AppVersion {
-            get {
-                Version? version = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version;
-                string suffix = Core.Util.ReleaseChannel.FromVersion(version) is { } channel
-                    ? $" ({channel})" : string.Empty;
-                return $"OpenUtau v{version}{suffix}";
-            }
-        }
+        public string AppVersion => $"UtauV v{System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version}";
         [Reactive] public partial double Progress { get; set; }
         [Reactive] public partial string ProgressText { get; set; }
         [Reactive] public partial bool ShowPianoRoll { get; set; }
@@ -248,14 +241,14 @@ namespace OpenUtau.App.ViewModels {
 
 
 
-        public void OpenProject(string[] files) {
+        public void OpenProject(string[] files, Core.Format.SvpImportOptions? svpOptions = null) {
             if (files == null) {
                 return;
             }
             DocManager.Inst.ExecuteCmd(new LoadingNotification(typeof(MainWindow), true, "project"));
             try {
 
-                Core.Format.Formats.LoadProject(files);
+                Core.Format.Formats.LoadProject(files, svpOptions);
                 DocManager.Inst.ExecuteCmd(new VoiceColorRemappingNotification(-1, true));
                 this.RaisePropertyChanged(nameof(Title));
             } finally {
@@ -367,6 +360,13 @@ namespace OpenUtau.App.ViewModels {
                 Command = OpenRecentCommand,
                 CommandParameter = file,
             }));
+        }
+
+        public void RefreshWelcomeRecentFiles() {
+            RecentFiles.Clear();
+            RecentFiles.AddRange(Preferences.Default.RecentFiles
+                .Select(file => new RecentFileInfo(file))
+                .OrderByDescending(f => f.LastWriteTime));
         }
 
         public void RefreshTemplates() {

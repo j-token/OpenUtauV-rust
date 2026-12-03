@@ -3,11 +3,20 @@
 ManifestDPIAware true
 
 ; HM NIS Edit Wizard helper defines
-!define PRODUCT_NAME "OpenUtau"
-!define PRODUCT_PUBLISHER "stakira"
-!define PRODUCT_WEB_SITE "https://www.openutau.com"
+!define PRODUCT_NAME "UtauV"
+!define PRODUCT_PUBLISHER "asoqwer"
+!define PRODUCT_WEB_SITE "https://github.com/emeraldsingers/UtauV"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 !define PRODUCT_UNINST_ROOT_KEY "HKLM"
+
+; Build-specific paths are supplied by the release workflow. Keep defaults so
+; the script remains usable locally and by older workflows.
+!ifndef BUILD_DIR
+  !define BUILD_DIR "bin\win-${ARCH}"
+!endif
+!ifndef OUTPUT_NAME
+  !define OUTPUT_NAME "UtauV-win-${ARCH}.exe"
+!endif
 
 ; MUI 1.8 compatible ------
 !include "MUI2.nsh"
@@ -29,7 +38,7 @@ ManifestDPIAware true
 ; Instfiles page
 !insertmacro MUI_PAGE_INSTFILES
 ; Finish page
-!define MUI_FINISHPAGE_RUN "$INSTDIR\OpenUtau.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\UtauV.exe"
 !insertmacro MUI_PAGE_FINISH
 
 ; Uninstaller pages
@@ -47,8 +56,8 @@ ManifestDPIAware true
 ; MUI end ------
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
-OutFile "OpenUtau-win-${ARCH}.exe"
-InstallDir "$PROGRAMFILES64\OpenUtau"
+OutFile "${OUTPUT_NAME}"
+InstallDir "$PROGRAMFILES64\UtauV"
 ShowInstDetails show
 ShowUnInstDetails show
 
@@ -57,18 +66,29 @@ Function .onInit
 FunctionEnd
 
 Section "MainSection" SEC01
+  ; The self-contained runtime lives under bin. Delete it before copying so an
+  ; in-place update cannot retain assemblies from a previous .NET runtime or
+  ; an earlier package layout. Do not touch Data: it can hold portable user data.
+  RMDir /r "$INSTDIR\bin"
   SetOutPath "$INSTDIR"
-  SetOverwrite ifnewer
-  File "bin\win-${ARCH}\*"
+  SetOverwrite on
+  File /r "${BUILD_DIR}\*"
 SectionEnd
 
 Section -AdditionalIcons
-  CreateShortCut "$SMPROGRAMS\OpenUtau.lnk" "$INSTDIR\OpenUtau.exe"
-  CreateShortCut "$DESKTOP\OpenUtau.lnk" "$INSTDIR\OpenUtau.exe"
+  CreateShortCut "$SMPROGRAMS\UtauV.lnk" "$INSTDIR\UtauV.exe"
+  CreateShortCut "$DESKTOP\UtauV.lnk" "$INSTDIR\UtauV.exe"
 SectionEnd
 
 Section -Post
-  ;leave a mark that the program was installed
+  ; Leave the marker next to the managed executable. The application runs from
+  ; bin, so this is the authoritative marker used to distinguish an installed
+  ; build from a portable build. Keep the root marker for older releases.
+  FileOpen $9 "$INSTDIR\bin\installed.txt" w
+  FileWrite $9 "yes"
+  FileClose $9
+
+  ; Legacy marker for releases that checked only the package root.
   FileOpen $9 "$INSTDIR\installed.txt" w
   FileWrite $9 "yes"
   FileClose $9
@@ -76,15 +96,15 @@ Section -Post
   WriteUninstaller "$INSTDIR\uninst.exe"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayName" "$(^Name)"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "UninstallString" "$INSTDIR\uninst.exe"
-  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\OpenUtau.exe"
+  WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\UtauV.exe"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
   WriteRegStr ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
 
-  WriteRegStr HKCR ".ustx" "" "OpenUtauFile"
-  WriteRegStr HKCR "OpenUtauFile" "" "OpenUtau Sequence File"
-  WriteRegStr HKCR "OpenUtauFile\DefaultIcon" "" "$INSTDIR\OpenUtau.exe"
-  WriteRegStr HKCR "OpenUtauFile\shell\open\command" "" '"$INSTDIR\OpenUtau.exe" "%1"'
+  WriteRegStr HKCR ".ustx" "" "UtauVFile"
+  WriteRegStr HKCR "UtauVFile" "" "UtauV Sequence File"
+  WriteRegStr HKCR "UtauVFile\DefaultIcon" "" "$INSTDIR\UtauV.exe"
+  WriteRegStr HKCR "UtauVFile\shell\open\command" "" '"$INSTDIR\UtauV.exe" "%1"'
 SectionEnd
 
 Section "VC Redist"
@@ -107,14 +127,16 @@ FunctionEnd
 
 Section Uninstall
   Delete "$INSTDIR\uninst.exe"
+  RMDir /r "$INSTDIR\Data"
+  RMDir /r "$INSTDIR\bin"
   Delete "$INSTDIR\*"
   RMDir "$INSTDIR"
 
-  Delete "$SMPROGRAMS\OpenUtau.lnk"
-  Delete "$DESKTOP\OpenUtau.lnk"
+  Delete "$SMPROGRAMS\UtauV.lnk"
+  Delete "$DESKTOP\UtauV.lnk"
 
   DeleteRegKey HKCR ".ustx"
-  DeleteRegKey HKCR "OpenUtauFile"
+  DeleteRegKey HKCR "UtauVFile"
 
   DeleteRegKey ${PRODUCT_UNINST_ROOT_KEY} "${PRODUCT_UNINST_KEY}"
   SetAutoClose true

@@ -29,22 +29,12 @@ namespace OpenUtau.App.ViewModels {
             public long id = long.MaxValue;
             public bool draft;
             public bool prerelease;
-            public string tag_name = string.Empty;
             public string name = string.Empty;
+            public string tag_name = string.Empty;
             public GithubReleaseAsset[] assets = new GithubReleaseAsset[0];
 #pragma warning restore 0649
         }
-        public string AppVersion {
-            get {
-                // The channel is derived from the build's own version, not the
-                // update channel pref, which the user may have switched to a
-                // different one.
-                Version? version = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version;
-                string suffix = Core.Util.ReleaseChannel.FromVersion(version) is { } channel
-                    ? $" ({channel})" : string.Empty;
-                return $"v{version}{suffix}";
-            }
-        }
+        public string AppVersion => $"v{System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version}";
         public bool IsDarkMode => ThemeManager.IsDarkMode;
         [Reactive] public partial string UpdaterStatus { get; set; }
         [Reactive] public partial bool UpdateAvailable { get; set; }
@@ -53,6 +43,21 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial int Channel { get; set; }
         [Reactive] public partial bool UpdateAccepted { get; set; }
         public Action? CloseApplication { get; set; }
+
+        public static bool IsReleaseForChannel(GithubRelease release, string channel) {
+            if (release.draft) {
+                return false;
+            }
+            string tag = release.tag_name ?? string.Empty;
+            bool alpha = tag.Contains("-alpha", StringComparison.OrdinalIgnoreCase);
+            bool beta = tag.Contains("-beta", StringComparison.OrdinalIgnoreCase);
+            return channel.ToLowerInvariant() switch {
+                "stable" => !release.prerelease,
+                "beta" => release.prerelease && !alpha,
+                "alpha" => release.prerelease || alpha,
+                _ => !release.prerelease,
+            };
+        }
 
         private SparkleUpdater? sparkle;
         private UpdateInfo? updateInfo;
@@ -110,48 +115,41 @@ namespace OpenUtau.App.ViewModels {
             }
         }
 
-        // Channel filter for GitHub releases. Alpha builds are published as
-        // prereleases tagged `<version>-alpha`, beta builds as prereleases
-        // tagged `<version>-beta`. The alpha channel is the superset: it
-        // sees both alpha and beta releases.
-        public static bool IsReleaseForChannel(GithubRelease release, string channel) {
-            if (release.draft) {
-                return false;
-            }
-            return channel switch {
-                "alpha" => release.prerelease,
-                "beta" => release.prerelease && !release.tag_name.EndsWith("-alpha"),
-                _ => !release.prerelease,
-            };
-        }
-
         static async Task<GithubRelease?> SelectRelease() {
             using var client = new HttpClient();
             client.DefaultRequestHeaders.Add("Accept", "application/json");
             client.DefaultRequestHeaders.Add("User-Agent", "Other");
             client.Timeout = TimeSpan.FromSeconds(30);
-            // per_page=100: with frequent alpha releases, the default 30-item
-            // page could push the release of the current channel off-page.
-            using var resposne = await client.GetAsync("https://api.github.com/repos/stakira/OpenUtau/releases?per_page=100");
+            using var resposne = await client.GetAsync("https://api.github.com/repos/emeraldsingers/UtauV/releases?per_page=100");
             resposne.EnsureSuccessStatusCode();
             string respBody = await resposne.Content.ReadAsStringAsync();
             var releases = Json.Deserialize<List<GithubRelease>>(respBody);
             if (releases == null) {
                 return null;
             }
+            // Stable releases remain visible while using beta/alpha, so a newer
+            // stable build is never missed. The selected prerelease channel still
+            // controls which prereleases are eligible.
             return releases
-                .Where(r => IsReleaseForChannel(r, Preferences.Default.Channel))
+                .Where(r => IsReleaseForChannel(r, Preferences.Default.Channel) ||
+                            (!r.draft && !r.prerelease))
                 .OrderByDescending(r => r.id)
                 .FirstOrDefault();
         }
 
         static GithubReleaseAsset? SelectAppcast(GithubRelease release) {
             string suffix = PathManager.Inst.IsInstalled ? "-installer"
-                            : PathManager.Inst.IsAppImage ? "-appimage"
-                            : "";
-            return release.assets
-                .Where(a => a.name == $"appcast.{OS.GetUpdaterRid()}{suffix}.xml")
-                .FirstOrDefault();
+                                : PathManager.Inst.IsAppImage ? "-appimage"
+                                : "";
+            string rid = OS.GetUpdaterRid();
+            var names = new List<string> { $"appcast.{rid}{suffix}.xml" };
+            // Older build workflow runs named the DirectML x64 target win-x64
+            // instead of win-x64-directml. Keep accepting those appcasts while
+            // new releases use the canonical runtime RID.
+            if (rid == "win-x64-directml") {
+                names.Add($"appcast.win-x64{suffix}.xml");
+            }
+            return release.assets.FirstOrDefault(a => names.Contains(a.name));
         }
 
         async void Init() {
@@ -192,7 +190,7 @@ namespace OpenUtau.App.ViewModels {
 
         public void OnGithub() {
             try {
-                OS.OpenWeb("https://github.com/stakira/OpenUtau/wiki");
+                OS.OpenWeb("https://github.com/emeraldsingers/UtauV/wiki");
             } catch (Exception e) {
                 DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
             }
@@ -241,9 +239,7 @@ namespace OpenUtau.App.ViewModels {
                 updateInfo.Status == UpdateStatus.UserSkipped) &&
                 updateInfo.Updates.Count > 0) {
                 Log.Information($"Skipping update {updateInfo.Updates[0].Version}");
-                // Skip is per-channel so that skipping e.g. an alpha build does
-                // not suppress the same-target beta or stable release.
-                Preferences.Default.SkipUpdate = $"{Preferences.Default.Channel}:{updateInfo.Updates[0].Version}";
+                Preferences.Default.SkipUpdate = updateInfo.Updates[0].Version.ToString();
                 Preferences.Save();
             }
         }
@@ -289,7 +285,7 @@ namespace OpenUtau.App.ViewModels {
                 return $"msiexec /p \"{downloadFilePath}\"";
             }
             if (DoExtensionsMatch(installerExt, ".zip")) {
-                string restart = RestartExecutablePath.TrimEnd('\\', '/');
+                string restart = PathManager.Inst.RootPath.TrimEnd('\\', '/');
                 if (Environment.OSVersion.Version.Major >= 10 && Environment.OSVersion.Version.Build >= 17063) {
                     Log.Information("Starting update with tar.");
                     return $"tar -x -f \"{downloadFilePath}\" -C \"{restart}\"";
@@ -305,7 +301,7 @@ namespace OpenUtau.App.ViewModels {
         protected override async Task RunDownloadedInstaller(string downloadFilePath) {
             if (OS.IsLinux() && Path.GetExtension(downloadFilePath) == ".AppImage" && PathManager.Inst.IsAppImage) {
                 string batchFilePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".sh");
-                string updateScript = $"""
+                string updateScript = $@"
                         COUNTER=0;
                         while ps -p {Environment.ProcessId} > /dev/null;
                             do sleep 1;
@@ -316,12 +312,11 @@ namespace OpenUtau.App.ViewModels {
                             fi;
                         done;
 
-                        mv -f "{downloadFilePath}" "{PathManager.Inst.AppImagePath}"
+                        mv -f ""{downloadFilePath}"" ""{PathManager.Inst.AppImagePath}""
 
-                        chmod +x "{PathManager.Inst.AppImagePath}"
+                        chmod +x ""{PathManager.Inst.AppImagePath}""
 
-                        "{PathManager.Inst.AppImagePath}"
-                    """;
+                        ""{PathManager.Inst.AppImagePath}""";
 
                 await File.WriteAllTextAsync(batchFilePath, updateScript.Replace("\r\n", "\n"));
 

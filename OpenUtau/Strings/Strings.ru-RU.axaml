@@ -192,6 +192,69 @@ OpenUtau стремится стать средой редактирования
   <!--<system:String x:Key="dialogs.exportds.pitch">Pitch (f0)</system:String>-->
   <system:String x:Key="dialogs.exportds.variance">Выражения Variance</system:String>
   <system:String x:Key="dialogs.exportds.variance.hint">Включите тензорный кэш DiffSinger в параметрах, чтобы экспортировать кривые Variance. </system:String>
+  <system:String x:Key="dialogs.harmgen.behaviour">Поведение гармоний</system:String>
+  <system:String x:Key="dialogs.harmgen.cancel">Отмена</system:String>
+  <system:String x:Key="dialogs.harmgen.caption">Генератор гармоний</system:String>
+  <system:String x:Key="dialogs.harmgen.crossing">Избегать пересечения голосов</system:String>
+  <system:String x:Key="dialogs.harmgen.filter">Фильтрация нот</system:String>
+  <system:String x:Key="dialogs.harmgen.filter.hint">Ноты короче минимальной длительности пропускаются. Серия подряд идущих коротких нот считается мелизмом и остаётся за ведущей дорожкой.</system:String>
+  <system:String x:Key="dialogs.harmgen.humanize">Очеловечивание и вывод</system:String>
+  <system:String x:Key="dialogs.harmgen.humanize.timing">Тайминг (тики)</system:String>
+  <system:String x:Key="dialogs.harmgen.humanize.velocity">Велосити</system:String>
+  <system:String x:Key="dialogs.harmgen.key">Тональность</system:String>
+  <system:String x:Key="dialogs.harmgen.key.detected">Определена:</system:String>
+  <system:String x:Key="dialogs.harmgen.key.detected.none">Определена: на выбранных дорожках нет нот</system:String>
+  <system:String x:Key="dialogs.harmgen.key.hint">По умолчанию гармонии следуют определённой тональности. Укажите тональность вручную, если определение ошиблось.</system:String>
+  <system:String x:Key="dialogs.harmgen.key.manual">Задать тональность вручную</system:String>
+  <system:String x:Key="dialogs.harmgen.key.mode">Лад</system:String>
+  <system:String x:Key="dialogs.harmgen.key.mode.major">Мажор</system:String>
+  <system:String x:Key="dialogs.harmgen.key.mode.minor">Минор</system:String>
+  <system:String x:Key="dialogs.harmgen.key.tonic">Тоника</system:String>
+  <system:String x:Key="dialogs.harmgen.lyrics">Лирика</system:String>
+  <system:String x:Key="dialogs.harmgen.lyrics.blank">Пустая лирика</system:String>
+  <system:String x:Key="dialogs.harmgen.lyrics.hint">Пустая лирика оставляет ноты гармонии без текста. Замена применяет один и тот же текст ко всем созданным нотам, что подходит для выдержанных падов.</system:String>
+  <system:String x:Key="dialogs.harmgen.lyrics.replacement">Замена</system:String>
+  <system:String x:Key="dialogs.harmgen.melismaduration">Нота мелизма</system:String>
+  <system:String x:Key="dialogs.harmgen.melismarun">Длина серии</system:String>
+  <system:String x:Key="dialogs.harmgen.minduration">Мин. длительность</system:String>
+  <system:String x:Key="dialogs.harmgen.notracks">Выберите хотя бы одну дорожку.</system:String>
+  <system:String x:Key="dialogs.harmgen.phonemizer">Фонемайзер</system:String>
+  <system:String x:Key="dialogs.harmgen.phonemizer.track">Фонемайзер дорожки</system:String>
+  <system:String x:Key="dialogs.harmgen.ranges">Диапазоны голосов</system:String>
+  <system:String x:Key="dialogs.harmgen.ranges.default">Использовать диапазоны стиля</system:String>
+  <system:String x:Key="dialogs.harmgen.ranges.hint">Относительные диапазоны отсчитываются от ведущей ноты, поэтому гармония движется вместе с ней. Абсолютные диапазоны - номера MIDI-нот и остаются на месте. Снимите галочку, чтобы задать их вручную.</system:String>
+  <system:String x:Key="dialogs.harmgen.ranges.max">Макс</system:String>
+  <system:String x:Key="dialogs.harmgen.ranges.min">Мин</system:String>
+  <system:String x:Key="dialogs.harmgen.ranges.voice">Голос</system:String>
+  <system:String x:Key="dialogs.harmgen.relative">Диапазоны относительно ведущей ноты</system:String>
+  <system:String x:Key="dialogs.harmgen.relative.hint">Относительные диапазоны измеряются в полутонах от ведущей ноты; абсолютные - это номера MIDI-нот.</system:String>
+  <system:String x:Key="dialogs.harmgen.seed">Зерно</system:String>
+  <system:String x:Key="dialogs.harmgen.seed.hint">Одно зерно - один и тот же результат. Поменяйте его для другого дубля.</system:String>
+  <system:String x:Key="dialogs.harmgen.sevenths">Разрешить септаккорды</system:String>
+  <system:String x:Key="dialogs.harmgen.style">Стиль</system:String>
+  <system:String x:Key="dialogs.harmgen.style.choir">Хор</system:String>
+  <system:String x:Key="dialogs.harmgen.style.cinematic">Кинематографичный</system:String>
+  <system:String x:Key="dialogs.harmgen.style.pop">Поп</system:String>
+  <system:String x:Key="dialogs.harmgen.style.randomized">Живой вокал</system:String>
+  <system:String x:Key="dialogs.harmgen.summary">{0} дорожек x {1} голосов = {2} новых треков</system:String>
+  <system:String x:Key="dialogs.harmgen.summary.none">Выберите хотя бы одну дорожку для генерации гармоний.</system:String>
+  <system:String x:Key="dialogs.harmgen.summary.tip">Каждая выбранная дорожка получает по одному новому треку на каждый голос гармонии.</system:String>
+  <system:String x:Key="dialogs.harmgen.sus">Разрешить sus-аккорды</system:String>
+  <system:String x:Key="dialogs.harmgen.tracks">Дорожки</system:String>
+  <system:String x:Key="dialogs.harmgen.tracks.all">Выделить все</system:String>
+  <system:String x:Key="dialogs.harmgen.tracks.hint">Каждая выбранная дорожка получает свои треки гармоний. Если в фортепиано выделены ноты, гармония применяется только к ним на текущей дорожке.</system:String>
+  <system:String x:Key="dialogs.harmgen.tracks.none">Снять выделение</system:String>
+  <system:String x:Key="dialogs.harmgen.voices">Голоса</system:String>
+  <system:String x:Key="dialogs.harmgen.voices.count">Голоса</system:String>
+  <system:String x:Key="dialogs.harmgen.volume">Громкость гармоний</system:String>
+  <system:String x:Key="dialogs.harmgen.unit.db">дБ</system:String>
+  <system:String x:Key="dialogs.harmgen.unit.notes">нот</system:String>
+  <system:String x:Key="dialogs.harmgen.unit.ticks">тиков</system:String>
+  <system:String x:Key="dialogs.harmgen.window">Окно анализа</system:String>
+  <system:String x:Key="dialogs.harmgen.window.coarse">Грубо (1 такт)</system:String>
+  <system:String x:Key="dialogs.harmgen.window.fine">Точно (1 доля)</system:String>
+  <system:String x:Key="dialogs.harmgen.window.hint">Сколько музыки анализирует определитель аккордов перед выбором аккорда. Грубое окно меняет аккорды реже; точнее окно ближе следует за ведущей дорожкой.</system:String>
+  <system:String x:Key="dialogs.harmgen.window.medium">Средне (2 доли)</system:String>
   <system:String x:Key="dialogs.importtracks.caption">Импортировать треки</system:String>
   <system:String x:Key="dialogs.importtracks.importtempo">Импортированный проект содержит следующие маркеры темпа. Использовать их?</system:String>
   <system:String x:Key="dialogs.installdependency.caption">Установка зависимостей</system:String>
@@ -239,11 +302,12 @@ OpenUtau стремится стать средой редактирования
 
   <system:String x:Key="errors.caption">Ошибка</system:String>
   <system:String x:Key="errors.details">Подробности ошибки</system:String>
+  <system:String x:Key="errors.fork.notice">Это UtauV — форк OpenUtau. За помощью обращайтесь на Discord-сервер UtauV, а не на сервер OpenUtau: https://discord.gg/VdAUwckzMd</system:String>
   <system:String x:Key="errors.diffsinger.downloadvocoder">Ошибка при загрузке вокодера "{0}". Пожалуйста, установите вокодер отсюда {1}</system:String>
   <system:String x:Key="errors.diffsinger.downloadvocoder1">Ошибка загрузки вокодера </system:String>
   <system:String x:Key="errors.diffsinger.downloadvocoder2">. Пожалуйста, загрузите вокодер из: </system:String>
   <system:String x:Key="errors.editing.autopitch.unsupported">Данный войсбанк не поддерживает авто генерацию питча. Пожалуйста, используйте Diffsinger или Enunu войсбанк.</system:String>
-  <system:String x:Key="errors.encryptedarchive">Зашифрованные архивы не поддерживаются. Пожалуйста, откройте папку Singers (Инструменты > Параметры > Пути) и вручную извлеките туда файлы архива.</system:String>
+  <system:String x:Key="errors.encryptedarchive">Зашифрованные архивы не поддерживаются. Пожалуйста, откройте папку Singers (Инструменты &gt; Параметры &gt; Пути) и вручную извлеките туда файлы архива.</system:String>
   <system:String x:Key="errors.expression.abbrlong">Аббревиатура должна содержать от 1 до 4 символов</system:String>
   <system:String x:Key="errors.expression.abbrset">Аббревиатура должна быть указана</system:String>
   <system:String x:Key="errors.expression.abbrunique">Аббревиатуры должны быть уникальными</system:String>
@@ -285,10 +349,10 @@ OpenUtau стремится стать средой редактирования
   <system:String x:Key="exesetup.installing">Установка "{0}"...</system:String>
   <system:String x:Key="exesetup.linux">Чтобы использовать exe ресамплеры или вавтулы на Linux:
 1. Установите wine из {0}
-2. Укажите путь к wine в Параметры > Дополнительно > Путь к Wine</system:String>
+2. Укажите путь к wine в Параметры &gt; Дополнительно &gt; Путь к Wine</system:String>
   <system:String x:Key="exesetup.mac">Чтобы использовать exe ресамплеры или вавтулы на MacOS:
 1. Установите wine используя следующие команды
-2. Укажите путь к wine в Параметры > Дополнительно > Путь к Wine</system:String>
+2. Укажите путь к wine в Параметры &gt; Дополнительно &gt; Путь к Wine</system:String>
   <system:String x:Key="exesetup.resampler">Установить как ресамплер</system:String>
   <system:String x:Key="exesetup.title">Установка Exe Файла</system:String>
   <system:String x:Key="exesetup.wavtool">Установить как wavtool</system:String>
@@ -661,6 +725,7 @@ OpenUtau стремится стать средой редактирования
   <system:String x:Key="pianoroll.menu.notes.commonnotepaste">Вставить Commonnote</system:String>
   <system:String x:Key="pianoroll.menu.notes.fixoverlap">Исправить пересекающиеся ноты</system:String>
   <system:String x:Key="pianoroll.menu.notes.hanzitopinyin">Ханьцзы в пиньинь</system:String>
+  <system:String x:Key="pianoroll.menu.notes.harmgen">Сгенерировать гармонии</system:String>
   <system:String x:Key="pianoroll.menu.notes.lengthencrossfade">Удлинить кроссфейд</system:String>
   <system:String x:Key="pianoroll.menu.notes.loadrenderedpitch">Загрузить отрендеренный питч</system:String>
   <system:String x:Key="pianoroll.menu.notes.octavedown">Переместить на октаву ниже</system:String>
@@ -783,6 +848,13 @@ OpenUtau стремится стать средой редактирования
   <system:String x:Key="prefs.advanced.lyricshelper">Текстовый помощник</system:String>
   <system:String x:Key="prefs.advanced.lyricshelper.brackets">Добавить скобки в текстовом помощнике</system:String>
   <system:String x:Key="prefs.advanced.rememberfiletypes">Запомнить эти типы файлов в "Открыть недавние"</system:String>
+  <system:String x:Key="prefs.advanced.autosave.mode">Автосохранение</system:String>
+  <system:String x:Key="prefs.advanced.autosave.mode.backupfile">Резервный файл рядом с проектом</system:String>
+  <system:String x:Key="prefs.advanced.autosave.mode.backupsfolder">Резервный файл в папке Backups</system:String>
+  <system:String x:Key="prefs.advanced.autosave.mode.overwriteautosavefile">Обновлять открытый файл автосохранения</system:String>
+  <system:String x:Key="prefs.advanced.autosave.mode.saveinplace">Сохранять файл проекта напрямую</system:String>
+  <system:String x:Key="prefs.advanced.autosave.mode.off">Отключено</system:String>
+  <system:String x:Key="prefs.advanced.autosave.interval">Интервал автосохранения</system:String>
   <system:String x:Key="prefs.advanced.resamplerlogging">Журналирование ресамплера</system:String>
   <system:String x:Key="prefs.advanced.resamplerlogging.warn">Сохраняет вывод ресамплера в файлах лога. Эта опция замедляет работу пользовательского интерфейса и рендеринга.</system:String>
   <system:String x:Key="prefs.advanced.stable">Стабильный</system:String>
@@ -815,6 +887,8 @@ OpenUtau стремится стать средой редактирования
   <!--<system:String x:Key="prefs.appearance.renderbackground">Show render status in track background</system:String>-->
   <system:String x:Key="prefs.appearance.showghostnotes">Отображать ноты других треков на пианоролле</system:String>
   <system:String x:Key="prefs.appearance.showicon">Отображать иконку на пианоролле</system:String>
+  <system:String x:Key="prefs.appearance.lipsync">Липсинк портретов и иконок</system:String>
+  <system:String x:Key="prefs.appearance.lipsyncinterpolation">Плавные переходы липсинка</system:String>
   <system:String x:Key="prefs.appearance.showportrait">Отображать портрет на пианоролле</system:String>
   <system:String x:Key="prefs.appearance.sortorder">Язык отображения имени вокалиста</system:String>
   <system:String x:Key="prefs.appearance.theme">Тема</system:String>
@@ -903,7 +977,7 @@ OpenUtau стремится стать средой редактирования
   <system:String x:Key="singererror.aliasstartwithspace">Алиас содержит пробел в начале или конце.</system:String>
   <system:String x:Key="singererror.bitdepth">Звуковой файл имеет глубину, отличную от 16 бит.</system:String>
   <system:String x:Key="singererror.consonantoutofduration">Согласная вне длительности звукового файла.</system:String>
-  <system:String x:Key="singererror.consonantshort">Согласная должна быть >= 0.</system:String>
+  <system:String x:Key="singererror.consonantshort">Согласная должна быть &gt;= 0.</system:String>
   <system:String x:Key="singererror.cutoffconsonant">Конец должен быть справа от согласной.</system:String>
   <system:String x:Key="singererror.cutoffoutofduration">Конец вне длительности звукового файла.</system:String>
   <system:String x:Key="singererror.cutoffoverlap">Конец должен быть справа от нахлеста.</system:String>
@@ -915,10 +989,10 @@ OpenUtau стремится стать средой редактирования
   <system:String x:Key="singererror.invalidoto">Неверный формат oto.</system:String>
   <system:String x:Key="singererror.mono">Звуковой файл не является моноканальным.</system:String>
   <system:String x:Key="singererror.offsetoutofduration">Начало вне длительности звукового файла.</system:String>
-  <system:String x:Key="singererror.offsetshort">Начало должно быть >= 0.</system:String>
+  <system:String x:Key="singererror.offsetshort">Начало должно быть &gt;= 0.</system:String>
   <system:String x:Key="singererror.overlapoutofduration">Нахлест вне длительности звукового файла.</system:String>
   <system:String x:Key="singererror.preutteroutofduration">Вступление вне длительности звукового файла.</system:String>
-  <system:String x:Key="singererror.preuttershort">Вступление должно быть >= 0.</system:String>
+  <system:String x:Key="singererror.preuttershort">Вступление должно быть &gt;= 0.</system:String>
   <system:String x:Key="singererror.samplerate">Звуковой файл имеет частоту дискретизации, отличную от 44100 Гц.</system:String>
   <system:String x:Key="singererror.soundmissing">Звуковой файл отсутствует</system:String>
   <system:String x:Key="singererror.soundnotopened">Невозможно открыть звуковой файл.</system:String>
@@ -995,6 +1069,11 @@ OpenUtau стремится стать средой редактирования
   <system:String x:Key="singersetup.textfileencoding.prompt">Выберите кодировку, в которой содержимое файла будет выглядеть правильно.</system:String>
   <system:String x:Key="singersetup.title">Настройка вокалиста</system:String>
 
+  <!--<system:String x:Key="themeeditor.cancel">Cancel</system:String>-->
+  <system:String x:Key="themeeditor.fromimage">Сгенерировать по картинке</system:String>
+  <system:String x:Key="themeeditor.fromimage.failed">Не удалось сгенерировать тему по картинке.</system:String>
+  <system:String x:Key="themeeditor.fromimage.title">Выберите картинку-референс</system:String>
+  <!--<system:String x:Key="themeeditor.save">Save</system:String>-->
   <system:String x:Key="themeeditor.cancel">Отменить</system:String>
   <system:String x:Key="themeeditor.save">Сохранить</system:String>
   <system:String x:Key="themeeditor.title">Редактор Темы</system:String>
@@ -1076,6 +1155,19 @@ OpenUtau стремится стать средой редактирования
 
   <system:String x:Key="updater.caption">Проверка наличия обновлений</system:String>
   <system:String x:Key="updater.description">Открытая платформа синтеза вокала</system:String>
+  <system:String x:Key="migration.title">Перенос данных</system:String>
+  <system:String x:Key="migration.heading">Наводим порядок в файлах UtauV</system:String>
+  <system:String x:Key="migration.message">В предыдущих версиях UtauV была ошибка: голосовые банки, ресемплеры, плагины и прочие данные хранились в папке «bin» рядом с файлами программы. Это исправлено: в «bin» остаётся только сама программа, а всё, что вы добавляете, лежит в папке «Data». UtauV автоматически переносит ваши файлы туда, после чего всё будет работать ровно так, как задумано.</system:String>
+  <system:String x:Key="migration.wait">Обычно это занимает несколько секунд, а на медленном диске или при проверке антивирусом может занять пару минут. Пожалуйста, не закрывайте UtauV, пока перенос не завершится.</system:String>
+  <system:String x:Key="migration.moving">Переносится: {0}</system:String>
+  <system:String x:Key="migration.count">{0} из {1}</system:String>
+  <system:String x:Key="migration.finishing">Завершаем...</system:String>
+  <system:String x:Key="layoutrepair.title">Исправление структуры папок</system:String>
+  <system:String x:Key="layoutrepair.heading">UtauV нужно привести в порядок папку программы</system:String>
+  <system:String x:Key="layoutrepair.message">Из-за той же ошибки предыдущие обновления складывали программу во вложенные папки «bin» (bin\bin\bin). Ваши данные уже в безопасности в папке «Data». Чтобы закончить, небольшой фоновый скрипт должен переместить файлы программы в одну папку «bin». Пока UtauV запущен, Windows этого не позволяет.</system:String>
+  <system:String x:Key="layoutrepair.steps">Нажмите «Исправить и закрыть»: UtauV закроется, скрипт закончит работу за несколько секунд, после чего можно запускать UtauV как обычно. Ничего скачивать и переустанавливать не нужно. Если выбрать «Не сейчас», UtauV запустится как обычно и спросит снова в следующий раз.</system:String>
+  <system:String x:Key="layoutrepair.fix">Исправить и закрыть</system:String>
+  <system:String x:Key="layoutrepair.later">Не сейчас</system:String>
   <!--<system:String x:Key="updater.github">GitHub</system:String>-->
   <system:String x:Key="updater.status.available">Доступно обновление {0}!</system:String>
   <system:String x:Key="updater.status.checking">Проверка наличия обновлений...</system:String>
@@ -1102,6 +1194,94 @@ Rename the ignored folder to load it.</system:String>-->
   <system:String x:Key="welcome.recent">Недавние</system:String>
   <system:String x:Key="welcome.start">Начать</system:String>
   <system:String x:Key="welcome.template">Шаблон</system:String>
+  <system:String x:Key="pianoroll.menu.view.tiktokmode">Режим съёмки для TikTok</system:String>
+  <system:String x:Key="pianoroll.tool.curve.pen">Перо
+    Левая кнопка для рисования
+    Правая кнопка для сбрасывания</system:String>
+  <system:String x:Key="pianoroll.tool.curve.line">Линия
+    Левая кнопка для рисования (рисует прямую линию)
+    Удерживайте Shift + левая кнопка для рисования (рисует горизонтальную линию)
+    Правая кнопка для сбрасывания</system:String>
+  <system:String x:Key="pianoroll.tool.drawpitchplus">Инструмент рисовки питча Plus (Ctrl + Shift + 1)
+    Левая кнопка для рисования, при отпускании нарисованный питч сглаживается
+    Правая кнопка для сбрасывания</system:String>
+  <system:String x:Key="prefs.appearance.usesingerflyout">Выбор сингера во всплывающем окне с поиском</system:String>
+  <system:String x:Key="prefs.appearance.buttonradius">Скругление кнопок</system:String>
+  <system:String x:Key="prefs.appearance.noteradius">Скругление нот</system:String>
+  <system:String x:Key="prefs.appearance.noteopacity">Прозрачность нот</system:String>
+  <system:String x:Key="prefs.appearance.notehighlight">Толщина подсветки нот</system:String>
+  <system:String x:Key="prefs.appearance.uiradius">Скругление интерфейса</system:String>
+  <system:String x:Key="prefs.appearance.trackcolor.opacity">Прозрачность цветного фона дорожки</system:String>
+  <system:String x:Key="prefs.appearance.trackcolor.pianoroll">Использовать цвет дорожки для нот, фонем и параметров</system:String>
+  <system:String x:Key="prefs.diffsinger">ДиффСингер</system:String>
+  <system:String x:Key="prefs.playback.backend.mini">МиниАудио</system:String>
+  <system:String x:Key="prefs.utau">УТАУ</system:String>
+
+  <system:String x:Key="prefs.utau.crosspitchblend">Кросс-питч смешение (экспериментально)</system:String>
+  <system:String x:Key="prefs.utau.crosspitchblend.desc">Смешивает соседние питч-саббанки одного цвета голоса по высоте. Замедляет рендер. Не зависит от XSY.</system:String>
+  <system:String x:Key="prefs.utau.crosspitchblend.enable">Включить кросс-питч смешение</system:String>
+  <system:String x:Key="prefs.utau.crosspitchblend.mode">Опорная кривая смешения</system:String>
+  <system:String x:Key="prefs.utau.crosspitchblend.mode.finalpitch">По кривой Final Pitch</system:String>
+  <system:String x:Key="prefs.utau.crosspitchblend.mode.notetone">По тону ноты</system:String>
+  <system:String x:Key="tracks.singer.updateavailable">есть обновление</system:String>
+  <system:String x:Key="tracks.singer.outdated">Файлы вокалиста на диске обновлены. Выберите запись с пометкой «есть обновление», чтобы применить новую версию.</system:String>
+  <system:String x:Key="updater.github">ГитХаб</system:String>
+  <system:String x:Key="welcome.caption">Добро пожаловать в UtauV</system:String>
+  <system:String x:Key="menu.help.usageguide">Руководство пользователя</system:String>
+  <system:String x:Key="welcome.title">Добро пожаловать в UtauV</system:String>
+  <system:String x:Key="welcome.subtitle">Настройте новый инстанс: импортируйте настройки, сингеров или ресамплеры.</system:String>
+  <system:String x:Key="welcome.theme">Тема</system:String>
+  <system:String x:Key="welcome.theme.description">Выберите внешний вид этого инстанса.</system:String>
+  <system:String x:Key="welcome.theme.done">Тема обновлена.</system:String>
+  <system:String x:Key="welcome.importprefs">Импорт prefs.json</system:String>
+  <system:String x:Key="welcome.importprefs.description">Использовать настройки из другой установки.</system:String>
+  <system:String x:Key="welcome.importprefs.done">Настройки импортированы.</system:String>
+  <system:String x:Key="welcome.importprefs.failed">Не удалось импортировать настройки.</system:String>
+  <system:String x:Key="welcome.importsingers">Импорт сингеров</system:String>
+  <system:String x:Key="welcome.importsingers.description">Добавить папку сингеров в Additional Singers Path.</system:String>
+  <system:String x:Key="welcome.importsingers.done">Путь к сингерам обновлен.</system:String>
+  <system:String x:Key="welcome.importsingers.failed">Не удалось импортировать путь к сингерам.</system:String>
+  <system:String x:Key="welcome.importresamplers">Импорт ресамплеров</system:String>
+  <system:String x:Key="welcome.importresamplers.description">Добавить папку ресамплеров в Additional Resamplers Path.</system:String>
+  <system:String x:Key="welcome.importresamplers.done">Путь к ресемплерам обновлен.</system:String>
+  <system:String x:Key="welcome.importresamplers.failed">Не удалось импортировать путь к ресемплерам.</system:String>
+  <system:String x:Key="welcome.import">Импорт</system:String>
+  <system:String x:Key="welcome.choosefolder">Выбрать папку</system:String>
+  <system:String x:Key="welcome.skip">Пропустить</system:String>
+  <system:String x:Key="welcome.done">Готово</system:String>
+  <system:String x:Key="welcome.ready">Можно пропустить и настроить все позже в параметрах.</system:String>
+  <system:String x:Key="pianoroll.menu.view.rainboweffect">Радужные ноты, фонемы и клавиатура</system:String>
+  <system:String x:Key="pianoroll.menu.view.playbackeffects">Эффекты воспроизведения</system:String>
+  <system:String x:Key="packages.themes.caption">Темы</system:String>
+  <system:String x:Key="packages.themes.filter.all">Все</system:String>
+  <system:String x:Key="packages.themes.filter.ui">UI-темы</system:String>
+  <system:String x:Key="packages.themes.filter.singer">Темы исполнителей</system:String>
+  <system:String x:Key="packages.themes.search.watermark">Поиск по темам, авторам, исполнителям...</system:String>
+  <system:String x:Key="packages.themes.singers.label">Исполнители:</system:String>
+  <system:String x:Key="packages.themes.preview.caption">Предпоказ темы</system:String>
+  <system:String x:Key="packages.themes.preview.placeholder">Выберите тему из списка для предпоказа</system:String>
+  <system:String x:Key="packages.themes.openinstalllocation">Открыть папку тем</system:String>
+  <system:String x:Key="packages.themes.status.fetching">Загрузка реестра тем...</system:String>
+  <system:String x:Key="packages.themes.status.installing">Установка темы {0}...</system:String>
+  <system:String x:Key="packages.themes.status.installfinished">Тема установлена</system:String>
+  <system:String x:Key="packages.themes.status.installfailed">Ошибка установки темы</system:String>
+  <system:String x:Key="prefs.appearance.singerthemes.enabled">Использовать цвета тем исполнителей</system:String>
+  <system:String x:Key="prefs.appearance.singerthemes.manage">Управление темами исполнителей</system:String>
+  <system:String x:Key="prefs.appearance.group.general">Общее</system:String>
+  <system:String x:Key="prefs.appearance.group.theme">Тема</system:String>
+  <system:String x:Key="prefs.appearance.bgimage">Фоновое изображение пианоролла</system:String>
+  <system:String x:Key="prefs.appearance.bgimage.none">Нет</system:String>
+  <system:String x:Key="prefs.appearance.bgimage.select">Выберите фоновое изображение</system:String>
+  <system:String x:Key="prefs.appearance.bgimage.opacity">Непрозрачность фонового изображения</system:String>
+  <system:String x:Key="prefs.appearance.group.font">Шрифт</system:String>
+  <system:String x:Key="prefs.appearance.group.notes">Ноты</system:String>
+  <system:String x:Key="prefs.appearance.group.trackcolors">Цвета дорожек</system:String>
+  <system:String x:Key="prefs.appearance.group.pianoroll">Пиано-ролл</system:String>
+  <system:String x:Key="prefs.appearance.pitcheditmode">Режим редактирования питча</system:String>
+  <system:String x:Key="prefs.appearance.pitcheditmode.tip">Затемняет весь пиано-ролл, кроме кривой питча, пока активен инструмент питча (Shift+1-5)</system:String>
+  <system:String x:Key="prefs.appearance.pitcheditdim">Сила затемнения в режиме питча</system:String>
+  <system:String x:Key="prefs.appearance.pitcheditdim.tip">Насколько сильно затемняется пиано-ролл в режиме редактирования питча</system:String>
+  <system:String x:Key="prefs.appearance.customtheme.import.tip">Импортировать тему из файла</system:String>
 
   <!--<system:String x:Key="yamleditor.default">Default: {0}</system:String>-->
   <!--<system:String x:Key="yamleditor.discarded">{0} has errors, so it can't be saved. Your changes to it were discarded.</system:String>-->

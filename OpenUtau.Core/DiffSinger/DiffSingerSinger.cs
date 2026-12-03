@@ -20,6 +20,7 @@ namespace OpenUtau.Core.DiffSinger {
         public override USingerType SingerType => voicebank.SingerType;
         public override string BasePath => voicebank.BasePath;
         public override string Author => voicebank.Author;
+        public override string Team => voicebank.Team;
         public override string Voice => voicebank.Voice;
         public override string Location => Path.GetDirectoryName(voicebank.File);
         public override string Web => voicebank.Web;
@@ -31,6 +32,8 @@ namespace OpenUtau.Core.DiffSinger {
         public override string Portrait => voicebank.Portrait == null ? null : Path.Combine(Location, voicebank.Portrait);
         public override float PortraitOpacity => voicebank.PortraitOpacity;
         public override int PortraitHeight => voicebank.PortraitHeight;
+        public override IReadOnlyDictionary<string, string> LipSyncPortraits => voicebank.LipSyncPortraits;
+        public override IReadOnlyDictionary<string, string> LipSyncAvatars => voicebank.LipSyncImages;
         public override string Sample => voicebank.Sample == null ? null : Path.Combine(Location, voicebank.Sample);
         public override string DefaultPhonemizer => voicebank.DefaultPhonemizer;
         public override Encoding TextFileEncoding => voicebank.TextFileEncoding;
@@ -160,11 +163,15 @@ namespace OpenUtau.Core.DiffSinger {
         }
 
         public override bool TryGetOto(string phoneme, out UOto oto) {
-            // We always return true here just not to let OTO get in our way.
-            // Phonemizer and acoustic model work independently and both can report missing phonemes by their own,
-            // so do other submodules.
-            oto = UOto.OfDummy(phoneme);
-            return true;
+            // DiffSinger has no oto files, but its phoneme vocabulary is the
+            // equivalent source of truth for editor validation.
+            var parts = phoneme.Split();
+            if (parts.All(part => phonemes.Contains(part))) {
+                oto = UOto.OfDummy(phoneme);
+                return true;
+            }
+            oto = default;
+            return false;
         }
 
         public override Dictionary<string, UOto> GetSuggestions(string text, bool isAlias) {
@@ -184,6 +191,22 @@ namespace OpenUtau.Core.DiffSinger {
             return string.IsNullOrEmpty(Portrait)
                 ? null
                 : File.ReadAllBytes(Portrait);
+        }
+
+        public override byte[] LoadLipSyncPortrait(string vowel) {
+            if (vowel != null && voicebank.LipSyncPortraits.TryGetValue(vowel, out var rel) && !string.IsNullOrEmpty(rel)) {
+                var path = Path.Combine(Location, rel);
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            return null;
+        }
+
+        public override byte[] LoadLipSyncAvatar(string vowel) {
+            if (vowel != null && voicebank.LipSyncImages.TryGetValue(vowel, out var rel) && !string.IsNullOrEmpty(rel)) {
+                var path = Path.Combine(Location, rel);
+                return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            }
+            return null;
         }
 
         public InferenceSession getAcousticSession() {
@@ -284,6 +307,10 @@ namespace OpenUtau.Core.DiffSinger {
             return token;
         }
 
+        public override bool HoldsMemory =>
+            acousticSession != null || vocoder != null || pitchPredictor != null ||
+            variancePredictor != null || speakerEmbedManager != null;
+
         public override void FreeMemory(){
             Log.Information($"Freeing memory for singer {Id}");
             // SessionLock only covers session creation, while a render may be mid-inference on a
@@ -299,6 +326,7 @@ namespace OpenUtau.Core.DiffSinger {
                 pitchPredictor = null;
                 variancePredictor?.Dispose();
                 variancePredictor = null;
+                speakerEmbedManager = null;
                 DiffSingerRealCurveScheduler.CancelAll();
             }
         }

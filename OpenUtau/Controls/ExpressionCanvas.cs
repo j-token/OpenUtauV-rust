@@ -4,10 +4,13 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
+using OpenUtau.Core.Util;
 using OpenUtau.ViewModels;
+using OpenUtau.Colors;
 using ReactiveUI;
 using ReactiveUI.Primitives;
 
@@ -44,6 +47,16 @@ namespace OpenUtau.App.Controls {
         public static readonly DirectProperty<ExpressionCanvas, ExpDisMode> DisplayModeProperty =
             AvaloniaProperty.RegisterDirect<ExpressionCanvas, ExpDisMode>(
                 nameof(DisplayMode), o => o.DisplayMode, (o, v) => o.DisplayMode = v);
+        public static readonly DirectProperty<ExpressionCanvas, bool> PitchEditModeProperty =
+            AvaloniaProperty.RegisterDirect<ExpressionCanvas, bool>(
+                nameof(PitchEditMode),
+                o => o.PitchEditMode,
+                (o, v) => o.PitchEditMode = v);
+        public static readonly DirectProperty<ExpressionCanvas, double> PitchEditDimProperty =
+            AvaloniaProperty.RegisterDirect<ExpressionCanvas, double>(
+                nameof(PitchEditDim),
+                o => o.PitchEditDim,
+                (o, v) => o.PitchEditDim = v);
 
         public double TickWidth {
             get => tickWidth;
@@ -70,6 +83,19 @@ namespace OpenUtau.App.Controls {
             get => displayMode;
             set => SetAndRaise(DisplayModeProperty, ref displayMode, value);
         }
+        public bool PitchEditMode {
+            get => pitchEditMode;
+            private set => SetAndRaise(PitchEditModeProperty, ref pitchEditMode, value);
+        }
+        public double PitchEditDim {
+            get => pitchEditDim;
+            private set {
+                if (SetAndRaise(PitchEditDimProperty, ref pitchEditDim, value)) {
+                    pitchEditDimBrush = new ImmutableSolidColorBrush(
+                        Color.FromArgb((byte)Math.Clamp(pitchEditDim * 2.55, 0, 255), 0, 0, 0));
+                }
+            }
+        }
 
         private double tickWidth;
         private double tickOffset;
@@ -77,6 +103,10 @@ namespace OpenUtau.App.Controls {
         private string key = string.Empty;
         private bool showRealCurve = true;
         private ExpDisMode displayMode = ExpDisMode.Visible;
+        private bool pitchEditMode;
+        private double pitchEditDim = 59;
+
+        private IBrush pitchEditDimBrush = new ImmutableSolidColorBrush(Color.FromArgb(150, 0, 0, 0));
 
         private HashSet<UNote> selectedNotes = new HashSet<UNote>();
         private CurveSelection curveSelection = new CurveSelection();
@@ -130,6 +160,22 @@ namespace OpenUtau.App.Controls {
             }
             var project = DocManager.Inst.Project;
             var track = project.tracks[Part.trackNo];
+            var singerName = track.Singer?.Name ?? string.Empty;
+            var singerTheme = Preferences.Default.UseCustomSingerTheme ? CustomSingerTheme.GetThemeForSinger(singerName) : null;
+            var trackColor = Preferences.Default.UseTrackColorInPianoRoll ? ThemeManager.GetTrackColor(track.TrackColor) : null;
+            var trackPen = trackColor == null ? null : new Pen(trackColor.AccentColor, 3);
+            var trackSelectedPen = trackColor == null ? null : new Pen(trackColor.AccentColorDark, 3);
+            IBrush realCurveFillBrush = ThemeManager.RealCurveFillBrush;
+            IPen realCurvePen = ThemeManager.RealCurvePen;
+            if (singerTheme?.HasTrackAccentColorLight == true &&
+                Color.TryParse(singerTheme.TrackAccentColorLight, out var realCurveColor)) {
+                realCurveFillBrush = new SolidColorBrush(Color.FromArgb(56, realCurveColor.R, realCurveColor.G, realCurveColor.B));
+                realCurvePen = new Pen(new SolidColorBrush(Color.FromArgb(200, realCurveColor.R, realCurveColor.G, realCurveColor.B)), 2, DashStyle.Dash);
+            }
+            if (trackColor != null) {
+                realCurveFillBrush = new SolidColorBrush(Color.FromArgb(56, trackColor.AccentColor.Color.R, trackColor.AccentColor.Color.G, trackColor.AccentColor.Color.B));
+                realCurvePen = new Pen(new SolidColorBrush(Color.FromArgb(200, trackColor.AccentColor.Color.R, trackColor.AccentColor.Color.G, trackColor.AccentColor.Color.B)), 2, DashStyle.Dash);
+            }
             if (!track.TryGetExpDescriptor(project, key, out var descriptor)) {
                 return;
             }
@@ -160,10 +206,28 @@ namespace OpenUtau.App.Controls {
                 var lPen2Selected = DisplayMode == ExpDisMode.Shadow ? new Pen(ThemeManager.NeutralAccentBrush, 3) : ThemeManager.AccentPen2Thickness3;
                 var lPen3 = new Pen(ThemeManager.NeutralAccentBrush, 1, new DashStyle(new double[] { 4, 4 }, 0));
                 var brush = DisplayMode == ExpDisMode.Shadow ? ThemeManager.NeutralAccentBrush : ThemeManager.AccentBrush1;
+                if (singerTheme != null) {
+                    if (singerTheme.HasTrackAccentColor) brush = singerTheme.GetBrush(singerTheme.TrackAccentColor);
+                    if (singerTheme.HasTrackAccentColorLight) {
+                        var light = singerTheme.GetBrush(singerTheme.TrackAccentColorLight);
+                        lPen2 = new Pen(light, 3);
+                        lPen2Selected = new Pen(light, 3);
+                    }
+                    if (singerTheme.HasTrackAccentColor) lPen = singerTheme.GetPen(singerTheme.TrackAccentColor);
+                    if (singerTheme.HasTrackAccentColorLight) lPenSelected = singerTheme.GetPen(singerTheme.TrackAccentColorLight);
+                }
+                if (trackColor != null && DisplayMode != ExpDisMode.Shadow) {
+                    brush = trackColor.AccentColor;
+                    lPen = new Pen(trackColor.AccentColor, 1);
+                    lPen2 = new Pen(trackColor.AccentColor, 3);
+                    lPenSelected = new Pen(trackColor.AccentColorLight, 1);
+                    lPen2Selected = new Pen(trackColor.AccentColorLight, 3);
+                }
                 
                 double x3 = Math.Round(viewModel.TickToneToPoint(leftTick, 0).X);
                 double x4 = Math.Round(viewModel.TickToneToPoint(rightTick, 0).X);
                 context.DrawLine(lPen3, new Point(x3, defaultHeight), new Point(x4, defaultHeight));
+                DrawOtherPartCurves(context, viewModel, descriptor, leftTick, rightTick, defaultHeight);
 
                 curveSelection.GetWholeCurveAndSelection(descriptor.abbr, curve, out List<int> xs, out List<int> ys);
                 if (curve == null) {
@@ -183,6 +247,9 @@ namespace OpenUtau.App.Controls {
                             context.DrawLine(lPen, new Point(x1, defaultHeight), new Point(x2, defaultHeight));
                         }
                     }
+                    // A graph can drive this lane even when the part has no hand-drawn
+                    // curve for it, so the dashed driven line has to be drawn here too.
+                    DrawDrivenCurve(context, viewModel, descriptor, leftTick, rightTick);
                     return;
                 }
 
@@ -290,7 +357,7 @@ namespace OpenUtau.App.Controls {
                             }
                         }
                         geometry.Figures!.Add(figure);
-                        context.DrawGeometry(ThemeManager.RealCurveFillBrush, ThemeManager.RealCurvePen, geometry);
+                        context.DrawGeometry(realCurveFillBrush, realCurvePen, geometry);
                         offset = end;
                     }
                 }
@@ -322,6 +389,26 @@ namespace OpenUtau.App.Controls {
                 var hPen = DisplayMode == ExpDisMode.Shadow ? shadowHPen : (selectedNotes.Contains(note) ? ThemeManager.AccentPen2Thickness3 : ThemeManager.AccentPen1Thickness3);
                 var vPen = DisplayMode == ExpDisMode.Shadow ? shadowVPen : (selectedNotes.Contains(note) ? ThemeManager.AccentPen2Thickness3 : ThemeManager.AccentPen1Thickness3);
                 var brush = DisplayMode == ExpDisMode.Shadow ? ThemeManager.NeutralAccentBrush : (selectedNotes.Contains(note) ? ThemeManager.AccentBrush2 : ThemeManager.AccentBrush1);
+                if (DisplayMode != ExpDisMode.Shadow && singerTheme != null) {
+                    bool selected = selectedNotes.Contains(note);
+                    if (selected && singerTheme.HasTrackAccentColorLight) {
+                        var color = singerTheme.GetBrush(singerTheme.TrackAccentColorLight);
+                        hPen = new Pen(color, 3);
+                        vPen = new Pen(color, 3);
+                        brush = color;
+                    } else if (!selected && singerTheme.HasTrackAccentColor) {
+                        var color = singerTheme.GetBrush(singerTheme.TrackAccentColor);
+                        hPen = new Pen(color, 3);
+                        vPen = new Pen(color, 3);
+                        brush = color;
+                    }
+                }
+                if (DisplayMode != ExpDisMode.Shadow && trackColor != null) {
+                    bool selected = selectedNotes.Contains(note);
+                    hPen = selected ? trackSelectedPen! : trackPen!;
+                    vPen = selected ? trackSelectedPen! : trackPen!;
+                    brush = selected ? trackColor.AccentColorDark : trackColor.AccentColor;
+                }
                 
                 var (value, overriden) = phoneme.GetExpression(project, track, Key);
                 double x1 = Math.Round(viewModel.TickToneToPoint(phoneme.position, 0).X);
@@ -391,9 +478,49 @@ namespace OpenUtau.App.Controls {
                     }
                 }
             }
+
+            if (PitchEditMode) {
+                context.FillRectangle(pitchEditDimBrush, Bounds.WithX(0).WithY(0));
+            }
         }
 
-        static IPen DrivenPen => new Pen(ThemeManager.FinalPitchBrush, 1.5, new DashStyle(new double[] { 3, 2 }, 0));
+        private void DrawOtherPartCurves(DrawingContext context, NotesViewModel viewModel, UExpressionDescriptor descriptor,
+                double leftTick, double rightTick, double defaultHeight) {
+            double range = descriptor.max - descriptor.min;
+            var pen = new Pen(ThemeManager.NeutralAccentBrush, 2);
+            using var opacity = context.PushOpacity(NotesCanvas.OtherPartOpacity);
+            foreach (var other in viewModel.OtherPartsOnTrack) {
+                var curve = other.curves.FirstOrDefault(c => c.descriptor == descriptor);
+                if (curve == null || curve.xs.Count == 0) {
+                    continue;
+                }
+                int offset = other.position - Part!.position;
+                var points = new Points();
+                int count = curve.xs.Count;
+                for (int i = 0; i < count; i++) {
+                    if (i + 1 < count && curve.xs[i + 1] + offset < leftTick) {
+                        continue;
+                    }
+                    if (i > 0 && curve.xs[i - 1] + offset > rightTick) {
+                        break;
+                    }
+                    double x = viewModel.TickToneToPoint(curve.xs[i] + offset, 0).X;
+                    double y = defaultHeight - Bounds.Height * (curve.ys[i] - descriptor.defaultValue) / range;
+                    if (points.Count == 0 && i == 0) {
+                        points.Add(new Point(x, defaultHeight));
+                    }
+                    points.Add(new Point(x, y));
+                    if (i == count - 1) {
+                        points.Add(new Point(x, defaultHeight));
+                    }
+                }
+                if (points.Count >= 2) {
+                    context.DrawGeometry(null, pen, new PolylineGeometry(points, false));
+                }
+            }
+        }
+
+        static IPen DrivenPen =>new Pen(ThemeManager.FinalPitchBrush, 1.5, new DashStyle(new double[] { 3, 2 }, 0));
 
         /// <summary>A masked curve's runs; nothing is drawn where it has no value.</summary>
         private void DrawMaskedCurve(DrawingContext context, NotesViewModel viewModel, UExpressionDescriptor descriptor,

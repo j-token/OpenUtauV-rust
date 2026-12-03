@@ -73,22 +73,6 @@ namespace OpenUtau.Core.Format
             return lyric.Syllabic[0];
         }
 
-        /// <summary>
-        /// Find the divisions in effect at the start of a part.
-        /// The first measure may be empty or have no attributes, so look for the first
-        /// attributes element that specifies divisions. Fall back to 1 (one division per quarter note).
-        /// </summary>
-        static int InitialDivisions(MusicXMLSchema.ScorePartwisePart part) {
-            foreach (var measure in part.Measure) {
-                foreach (var attributes in measure.Attributes) {
-                    if (attributes.DivisionsSpecified && attributes.Divisions > 0) {
-                        return (int)attributes.Divisions;
-                    }
-                }
-            }
-            return 1;
-        }
-
         static public UProject LoadProject(string file) {
             UProject uproject = new UProject();
             Ustx.AddDefaultExpressions(uproject);
@@ -109,7 +93,7 @@ namespace OpenUtau.Core.Format
                 upart.trackNo = utrack.TrackNo;
                 uproject.parts.Add(upart);
 
-                int divisions = InitialDivisions(part);
+                int divisions = (int)part.Measure[0].Attributes[0].Divisions;
                 int prevPosTick = 0;
                 int currPosTick = 0;
 
@@ -170,9 +154,10 @@ namespace OpenUtau.Core.Format
                                                 if(syllabicStatus == Syllabic.Single || syllabicStatus == Syllabic.End) {
                                                     incompletedLyricNote = null;
                                                 }
-                                            } else if (slurStatus == StartStopContinue.Continue || slurStatus == StartStopContinue.Stop) {
+                                            } else if (slurStatus == StartStopContinue.Continue || slurStatus == StartStopContinue.Stop
+                                            || incompletedLyricNote != null) {
                                                 // OpenUtau uses +~ for extending the current syllable,
-                                                // which is represented in sheet music as slur.
+                                                // which is represented in sheet music as slur or syllable span.
                                                 unote.lyric = "+~";
                                             }
                                             return unote;

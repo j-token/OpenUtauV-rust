@@ -27,10 +27,9 @@ namespace OpenUtau.Core.DiffSinger
         IG2p g2p;
         Dictionary<string, int> phonemeTokens;
         DiffSingerSpeakerEmbedManager speakerEmbedManager;
-        private static int globalDsGeneration = 0;
-        private int localDsGeneration = 0;
-        private static YamlWatcher dsWatcher;
-        private static string currentlyWatchedDsDir;
+        readonly Dictionary<string, string[]> splitReplacements = new Dictionary<string, string[]>();
+        readonly List<KeyValuePair<string[], string[]>> manyToManyReplacements =
+            new List<KeyValuePair<string[], string[]>>();
 
         string defaultPause = "SP";
         protected virtual string GetDictionaryName()=>"dsdict.yaml";
@@ -39,51 +38,25 @@ namespace OpenUtau.Core.DiffSinger
         private bool _singerLoaded;
 
         public override void SetSinger(USinger singer) {
-            if (_singerLoaded && singer == this.singer && localDsGeneration == globalDsGeneration) return;
+            if (_singerLoaded && singer == this.singer) return;
             try {
-                localDsGeneration = globalDsGeneration;
                 _singerLoaded = _executeSetSinger(singer);
-                SetupYamlWatcher(rootPath);
             } catch {
+                ResetSingerResources();
                 _singerLoaded = false;
                 throw;
             }
         }
 
-        private void SetupYamlWatcher(string directory) {
-            if (string.IsNullOrEmpty(directory) || currentlyWatchedDsDir == directory) {
-                return;
-            }
-
-            if (dsWatcher != null) {
-                dsWatcher.Dispose();
-                dsWatcher = null;
-            }
-
-            currentlyWatchedDsDir = directory;
-
-            if (Directory.Exists(directory)) {
-                dsWatcher = new YamlWatcher(directory, () => {
-                    Log.Information($"[DiffSingerBasePhonemizer] Detected YAML change in {directory}. Reloading globally...");
-                    System.Threading.Thread.Sleep(200);
-                    globalDsGeneration++;
-
-                    // Signal OpenUtau to re-run the timeline runner
-                    if (this.singer != null) {
-                        OpenUtau.Core.SingerManager.Inst.ScheduleReload(this.singer);
-                    }
-                });
-            }
-        }
-
         private bool _executeSetSinger(USinger singer) {
-            this.singer = singer;
             if (singer == null) {
                 throw new Exception("Singer is null.");
             }
             if(singer.Location == null){
                 throw new Exception("Singer location is null.");
             }
+            ResetSingerResources();
+            this.singer = singer;
             rootPath = Path.Combine(singer.Location, "dsdur");
             //Load Config
             var configPath = Path.Join(rootPath, "dsconfig.yaml");
@@ -108,11 +81,11 @@ namespace OpenUtau.Core.DiffSinger
                 }
             }
             this.frameMs = dsConfig.frameMs();
+            //Load g2p
+            g2p = LoadG2p(rootPath, dsConfig.use_lang_id);
             //Load phonemes list
             string phonemesPath = Path.Combine(rootPath, dsConfig.phonemes);
             phonemeTokens = DiffSingerUtils.LoadPhonemes(phonemesPath);
-            //Load g2p
-            g2p = LoadG2p(rootPath, dsConfig.use_lang_id);
             //Load models
             var linguisticModelPath = Path.Join(rootPath, dsConfig.linguistic);
             try {
@@ -135,6 +108,15 @@ namespace OpenUtau.Core.DiffSinger
             return true;
         }
 
+        private void ResetSingerResources() {
+            speakerEmbedManager = null;
+            languageIds = new Dictionary<string, int>();
+            linguisticModel?.Dispose();
+            linguisticModel = null;
+            durationModel?.Dispose();
+            durationModel = null;
+        }
+
         protected virtual IG2p LoadG2p(string rootPath, bool useLangId = false) {
             //Each phonemizer has a delicated dictionary name, such as dsdict-en.yaml, dsdict-ru.yaml.
             //If this dictionary exists, load it.
@@ -148,7 +130,10 @@ namespace OpenUtau.Core.DiffSinger
                 string dictionaryPath = Path.Combine(rootPath, dictionaryName);
                 if (File.Exists(dictionaryPath)) {
                     try {
-                        g2pBuilder.Load(File.ReadAllText(dictionaryPath)).Build();
+                        var dictionaryData = Yaml.DefaultDeserializer
+                            .Deserialize<DiffSingerRefG2pDictionaryData>(File.ReadAllText(dictionaryPath));
+                        g2pBuilder.Load(dictionaryData);
+                        LoadReplacementRules(dictionaryData);
                     } catch (Exception e) {
                         Log.Error(e, $"Failed to load {dictionaryPath}");
                         throw;
@@ -169,10 +154,49 @@ namespace OpenUtau.Core.DiffSinger
             return new G2pFallbacks(g2ps.ToArray());
         }
 
-        //Check if a symbol name is part of the voicebank's phoneme vocabulary (phonemes.txt).
-        //Only valid after the phoneme list has been loaded in SetSinger.
-        protected bool IsPhonemeSupported(string symbol) {
-            return phonemeTokens != null && phonemeTokens.ContainsKey(symbol);
+        private void LoadReplacementRules(DiffSingerRefG2pDictionaryData dictionaryData) {
+            splitReplacements.Clear();
+            manyToManyReplacements.Clear();
+            if (dictionaryData.replacements == null) {
+                return;
+            }
+            foreach (var replacement in dictionaryData.replacements) {
+                var from = replacement.FromList.ToArray();
+                var to = replacement.ToList.ToArray();
+                if (from.Length == 1 && to.Length > 1) {
+                    splitReplacements[from[0]] = to;
+                } else if (from.Length > 1 && to.Length > 1) {
+                    manyToManyReplacements.Add(new KeyValuePair<string[], string[]>(from, to));
+                }
+            }
+        }
+
+        private string[] ApplyReplacementRules(string[] symbols) {
+            var result = new List<string>(symbols);
+            for (int i = 0; i < result.Count; i++) {
+                foreach (var replacement in manyToManyReplacements) {
+                    if (i + replacement.Key.Length > result.Count ||
+                        !replacement.Key.Select((symbol, offset) =>
+                            SymbolMatches(result[i + offset], symbol)).All(matches => matches)) {
+                        continue;
+                    }
+                    result.RemoveRange(i, replacement.Key.Length);
+                    result.InsertRange(i, replacement.Value);
+                    i += replacement.Value.Length - 1;
+                    break;
+                }
+            }
+            for (int i = result.Count - 1; i >= 0; i--) {
+                if (splitReplacements.TryGetValue(result[i], out var replacement)) {
+                    result.RemoveAt(i);
+                    result.InsertRange(i, replacement);
+                }
+            }
+            return result.ToArray();
+        }
+
+        private static bool SymbolMatches(string symbol, string expected) {
+            return symbol == expected || symbol.EndsWith($"/{expected}", StringComparison.Ordinal);
         }
 
         //Check if the phoneme is supported. If unsupported, return an empty string.
@@ -212,6 +236,9 @@ namespace OpenUtau.Core.DiffSinger
             //3. treat lyric as phonetic hint, including single phoneme
             //4. empty
             if (!string.IsNullOrEmpty(note.phoneticHint)) {
+                if (splitReplacements.ContainsKey(note.phoneticHint)) {
+                    return new[] { note.phoneticHint };
+                }
                 rejectedSymbols = GetRejectedSymbols(note.phoneticHint);
                 return ParsePhoneticHint(note.phoneticHint);
             }
@@ -220,6 +247,9 @@ namespace OpenUtau.Core.DiffSinger
                 ?? g2p.Query(note.lyric.ToLowerInvariant());
             if(g2presult != null) {
                 return g2presult;
+            }
+            if (splitReplacements.ContainsKey(note.lyric)) {
+                return new[] { note.lyric };
             }
             //not found in g2p dictionary, treat lyric as phonetic hint
             rejectedSymbols = GetRejectedSymbols(note.lyric);
@@ -345,12 +375,19 @@ namespace OpenUtau.Core.DiffSinger
             return token;
         }
         
+protected virtual string[] PostProcessWordSymbols(Note[][] phrase, int wordIndex, string[] symbols) { return symbols; }
+
         /// <summary>
         /// Runs the linguistic encoder and the duration predictor for one part,
         /// then aligns the predicted durations to the note grid.
         /// </summary>
         protected override void ProcessPart(Note[][] phrase) {
-            float padding = 500f;//Padding time for consonants at the beginning of a sentence, ms
+            //Small invisible SP at the start of every phrase. When enabled, the leading
+            //SP/pause is shortened so leading consonants aren't stretched over a long
+            //silence; otherwise the original 500ms padding is used.
+            float padding = Preferences.Default.DiffSingerAutoSP
+                ? Math.Clamp(Preferences.Default.DiffSingerAutoSPMs, 10, 200)
+                : 500f;//Padding time for consonants at the beginning of a sentence, ms
             float frameMs = dsConfig.frameMs();
             var startMs = timeAxis.TickPosToMsPos(phrase[0][0].position) - padding;
             var lastNote = phrase[^1][^1];
@@ -364,8 +401,10 @@ namespace OpenUtau.Core.DiffSinger
             var wordFound = new bool[phrase.Length];
             foreach (int wordIndex in Enumerable.Range(0, phrase.Length)) {
                 Note[] word = phrase[wordIndex];
-                var rawSymbols = GetSymbols(word[0], out string[] rejectedSymbols);
+                var rawSymbols = ApplyReplacementRules(
+                    GetSymbols(word[0], out string[] rejectedSymbols));
                 var symbols = rawSymbols.Where(s => phonemeTokens.ContainsKey(s)).ToArray();
+                symbols = PostProcessWordSymbols(phrase, wordIndex, symbols);
                 // Collect symbols that passed GetSymbols but failed phonemeTokens lookup
                 var tokensRejected = rawSymbols.Where(s => !phonemeTokens.ContainsKey(s));
                 rejectedSymbols = rejectedSymbols.Concat(tokensRejected).ToArray();
@@ -374,7 +413,7 @@ namespace OpenUtau.Core.DiffSinger
                 } else if (symbols.Length == 0) {
                     unrecognizedLyrics[word[0].position] = word[0].lyric ?? string.Empty;
                 }
-                if (symbols.Length == 0) {
+                if (symbols == null || symbols.Length == 0) {
                     symbols = new string[] { defaultPause };
                     wordFound[wordIndex] = false;
                 } else {
@@ -385,7 +424,7 @@ namespace OpenUtau.Core.DiffSinger
                 phrasePhonemes.AddRange(wordPhonemes.Skip(1));
                 notePhIndex.Add(notePhIndex[^1]+wordPhonemes.SelectMany(n=>n.Phonemes).Count());
             }
-            
+
             phrasePhonemes.Add(new phonemesPerNote(endTick,lastNote.tone));
             phrasePhonemes[0].Position = timeAxis.MsPosToTickPos(
                 timeAxis.TickPosToMsPos(phrasePhonemes[1].Position)-padding
@@ -456,7 +495,7 @@ namespace OpenUtau.Core.DiffSinger
             durationInputs.Add(NamedOnnxValue.CreateFromTensor("ph_midi",
                 new DenseTensor<Int64>(ph_midi, new int[] { ph_midi.Length }, false)
                 .Reshape(new int[] { 1, ph_midi.Length })));
-            //Group-aware ("rel") duration models need word_div/word_dur; absolute ("abs") ones don't.
+//Group-aware ("rel") duration models need word_div/word_dur; absolute ("abs") ones don't.
             //When dsconfig leaves dur_type unspecified, probe the graph, so voicebanks that
             //predate the key still work (interim attn voicebanks).
             bool feedWordInputs = dsConfig.dur_type == "rel"

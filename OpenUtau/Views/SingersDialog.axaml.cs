@@ -8,7 +8,6 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Platform.Storage;
 using Avalonia.LogicalTree;
 using NAudio.Wave;
 using NWaves.Audio;
@@ -33,7 +32,8 @@ namespace OpenUtau.App.Views {
             DocManager.Inst.AddSubscriber(this);
             name.ContainerPrepared += (s, e) => ApplySingerSearch(e.Container);
             foreach (var (editor, tab) in YamlTabs) {
-                editor.DirtyChanged += (s, e) => tab.Header = editor.IsDirty ? editor.FileName + " *" : editor.FileName;
+                var header = tab.Header as string ?? string.Empty;
+                editor.DirtyChanged += (s, e) => tab.Header = editor.IsDirty ? header + " *" : header;
             }
             DataContextChanged += (s, e) => {
                 if (DataContext is SingersViewModel viewModel) {
@@ -74,6 +74,9 @@ namespace OpenUtau.App.Views {
         (YamlEditor editor, TabItem tab)[] YamlTabs => new[] {
             (CharacterYamlEditor, CharacterYamlTab),
             (DsConfigEditor, DsConfigTab),
+            (DsDurEditor, DsDurTab),
+            (DsPitchEditor, DsPitchTab),
+            (DsVarianceEditor, DsVarianceTab),
         };
 
         USinger? yamlSinger;
@@ -101,9 +104,30 @@ namespace OpenUtau.App.Views {
             };
             if (viewModel.HasCharacterYaml) {
                 CharacterYamlEditor.Load(Path.Combine(singer.Location, "character.yaml"), typeof(VoicebankConfig), onSaved);
+            } else {
+                CharacterYamlEditor.Clear();
             }
+            // The DiffSinger configs: the voicebank's own, and the ones of its sub-models.
+            var dsConfigType = typeof(Core.DiffSinger.DsConfig);
             if (viewModel.HasDsConfig) {
-                DsConfigEditor.Load(Path.Combine(singer.Location, "dsconfig.yaml"), typeof(Core.DiffSinger.DsConfig), onSaved);
+                DsConfigEditor.Load(Path.Combine(singer.Location, "dsconfig.yaml"), dsConfigType, onSaved);
+            } else {
+                DsConfigEditor.Clear();
+            }
+            if (viewModel.HasDsDurConfig) {
+                DsDurEditor.Load(Path.Combine(singer.Location, "dsdur", "dsconfig.yaml"), dsConfigType, onSaved);
+            } else {
+                DsDurEditor.Clear();
+            }
+            if (viewModel.HasDsPitchConfig) {
+                DsPitchEditor.Load(Path.Combine(singer.Location, "dspitch", "dsconfig.yaml"), dsConfigType, onSaved);
+            } else {
+                DsPitchEditor.Clear();
+            }
+            if (viewModel.HasDsVarianceConfig) {
+                DsVarianceEditor.Load(Path.Combine(singer.Location, "dsvariance", "dsconfig.yaml"), dsConfigType, onSaved);
+            } else {
+                DsVarianceEditor.Clear();
             }
             if (Tabs.SelectedItem is TabItem { IsVisible: false }) {
                 Tabs.SelectedItem = OtoTab;
@@ -141,6 +165,17 @@ namespace OpenUtau.App.Views {
             SingerMenu.Open();
         }
 
+        async void OnSetSingerConfig(object sender, RoutedEventArgs args) {
+            var viewModel = (DataContext as SingersViewModel)!;
+            if (viewModel.Singer == null) {
+                return;
+            }
+            var dialog = new SingerConfigDialog();
+            dialog.DataContext = new SingerConfigViewModel(viewModel.Singer);
+            await dialog.ShowDialog(this);
+            viewModel.Refresh();
+        }
+
         void OnVisitWebsite(object sender, RoutedEventArgs args) {
             var viewModel = (DataContext as SingersViewModel)!;
             if (viewModel.Singer == null) {
@@ -150,58 +185,6 @@ namespace OpenUtau.App.Views {
                 OS.OpenWeb(viewModel.Singer.Web);
             } catch (Exception e) {
                 DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
-            }
-        }
-
-        async void OnSetImage(object sender, RoutedEventArgs args) {
-            var viewModel = (DataContext as SingersViewModel)!;
-            if (viewModel.Singer == null) {
-                return;
-            }
-            var file = await FilePicker.OpenFile(
-                this, "singers.setimage",
-                viewModel.Singer.Location,
-                FilePickerFileTypes.ImageAll);
-            if (file == null) {
-                return;
-            }
-            try {
-                //If the image isn't inside the voicebank, copy it in.
-                if (!file.StartsWith(viewModel.Singer.Location)) {
-                    string newFile = Path.Combine(viewModel.Singer.Location, Path.GetFileName(file));
-                    File.Copy(file, newFile, true);
-                    file = newFile;
-                }
-                viewModel.SetImage(Path.GetRelativePath(viewModel.Singer.Location, file));
-            } catch (Exception e) {
-                Log.Error(e, "Failed to set image");
-                _ = await MessageBox.ShowError(this, e);
-            }
-        }
-
-        async void OnSetPortrait(object sender, RoutedEventArgs args) {
-            var viewModel = (DataContext as SingersViewModel)!;
-            if (viewModel.Singer == null) {
-                return;
-            }
-            var file = await FilePicker.OpenFile(
-                this, "singers.setportrait",
-                viewModel.Singer.Location,
-                FilePickerFileTypes.ImageAll);
-            if (file == null) {
-                return;
-            }
-            try {
-                //If the image isn't inside the voicebank, copy it in.
-                if (!file.StartsWith(viewModel.Singer.Location)) {
-                    string newFile = Path.Combine(viewModel.Singer.Location, Path.GetFileName(file));
-                    File.Copy(file, newFile, true);
-                    file = newFile;
-                }
-                viewModel.SetPortrait(Path.GetRelativePath(viewModel.Singer.Location, file));
-            } catch (Exception e) {
-                Log.Error(e, "Failed to set portrait");
-                _ = await MessageBox.ShowError(this, e);
             }
         }
 
@@ -245,11 +228,6 @@ namespace OpenUtau.App.Views {
             dialog.SetText(string.Join(", ", singer.SearchTerms));
             dialog.onFinish = onFinish;
             dialog.ShowDialog(owner);
-        }
-
-        void OnSetUseFilenameAsAlias(object sender, RoutedEventArgs args) {
-            var viewModel = (DataContext as SingersViewModel)!;
-            viewModel.SetUseFilenameAsAlias();
         }
 
         async void OnEditSubbanksButton(object sender, RoutedEventArgs args) {
@@ -395,9 +373,10 @@ namespace OpenUtau.App.Views {
             }
         }*/
 
-        private async void OpenInSetParam(USinger singer, UOto oto) {
-            if (!Integrations.SetParamClient.IsAvailable) {
-                _ = MessageBox.Show(
+        private void OpenInSetParam(USinger singer, UOto oto) {
+            string path = Core.Util.Preferences.Default.SetParamPath;
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) {
+                MessageBox.Show(
                     this,
                     ThemeManager.GetString("singers.editoto.setsetparampath"),
                     ThemeManager.GetString("errors.caption"),
@@ -405,9 +384,19 @@ namespace OpenUtau.App.Views {
                 return;
             }
             try {
-                await Integrations.SetParamClient.OpenAsync(DocManager.Inst.Project, singer, oto);
+                var tempFile = Path.Combine(PathManager.Inst.CachePath, "temp.tmp");
+                Ust.WriteForSetParam(DocManager.Inst.Project, tempFile, new List<UOto> { oto });
+
+                var startInfo = new ProcessStartInfo() {
+                    FileName = path,
+                    Arguments = $"\"{tempFile}\"",
+                    WorkingDirectory = Path.GetDirectoryName(path)
+                };
+                using (var process = Process.Start(startInfo)) {
+                    process!.WaitForExit();
+                }
             } catch (Exception e) {
-                _ = MessageBox.Show(
+                MessageBox.Show(
                     this,
                     e.ToString(),
                     ThemeManager.GetString("errors.caption"),
@@ -442,7 +431,7 @@ namespace OpenUtau.App.Views {
                 return sample;
             }
 
-            if (singer.SingerType == USingerType.Classic || singer.SingerType == USingerType.Voicevox) {
+            if (singer.SingerType == USingerType.Classic || singer.SingerType == USingerType.Voicevox || singer.SingerType == USingerType.Coeiroink) {
                 var path = singer.Location;
                 if (!Directory.Exists(path)) {
                     return null;

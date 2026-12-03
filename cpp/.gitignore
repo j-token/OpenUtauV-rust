@@ -1,6 +1,5 @@
 
 build/
-build-wasm/
 runtimes/
 bazel-*
 

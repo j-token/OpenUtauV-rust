@@ -1,7 +1,8 @@
 [Desktop Entry]
 
 Type=Application
-Name=OpenUtau
+Name=UtauV
 Comment=Singing voice synthesizer
-Icon=OpenUtau
+Exec=UtauV
+Icon=UtauV
 Categories=AudioVideo;Audio;Midi

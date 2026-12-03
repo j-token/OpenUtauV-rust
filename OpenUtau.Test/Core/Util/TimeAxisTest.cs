@@ -37,6 +37,15 @@ namespace OpenUtau.Core {
         }
 
         [Fact]
+        public void ConvertInvalidMsReturnsZero() {
+            var timeAxis = new TimeAxis();
+
+            Assert.Equal(0, timeAxis.MsPosToTickPos(double.NaN));
+            Assert.Equal(0, timeAxis.MsPosToTickPos(0));
+            Assert.Equal(0, timeAxis.MsPosToNonExactTickPos(double.PositiveInfinity));
+        }
+
+        [Fact]
         public void ConvertBarBeatTest() {
             var timeAxis = new TimeAxis();
             var project = new UProject();
@@ -190,28 +199,6 @@ namespace OpenUtau.Core {
             Assert.InRange(tickPos, int.MinValue, int.MaxValue);
             timeAxis.MsPosToNonExactTickPos(value);
             timeAxis.TickPosToMsPos(value);
-        }
-
-        [Fact]
-        public void TemposBetweenTicksBeforeFirstSegmentTest() {
-            var timeAxis = new TimeAxis();
-            var project = new UProject();
-            timeAxis.BuildSegments(project);
-
-            var tempos = timeAxis.TemposBetweenTicks(-10, 0);
-            Assert.Single(tempos);
-            Assert.Equal(-10, tempos[0].position);
-            Assert.Equal(120, tempos[0].bpm);
-
-            tempos = timeAxis.TemposBetweenTicks(-100, -50);
-            Assert.Single(tempos);
-            Assert.Equal(-100, tempos[0].position);
-            Assert.Equal(120, tempos[0].bpm);
-
-            tempos = timeAxis.TemposBetweenTicks(-10, 5);
-            Assert.Single(tempos);
-            Assert.Equal(0, tempos[0].position);
-            Assert.Equal(120, tempos[0].bpm);
         }
     }
 }

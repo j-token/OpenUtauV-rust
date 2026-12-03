@@ -14,18 +14,46 @@ on:
           - beta
           - alpha
       version:
-        description: "Version (required for stable/beta, ignored for alpha)"
-        default: ""
-        required: false
+        description: "Version"
+        default: "0.0.0"
+        required: true
         type: string
       release:
         type: boolean
         default: false
         description: "Release"
+      beta:
+        type: boolean
+        default: true
+        description: "Beta"
       draft:
         type: boolean
         default: true
         description: "Draft"
+      win_x64_directml:
+        type: boolean
+        default: true
+        description: "Windows x64 DirectML"
+      win_x64_cuda:
+        type: boolean
+        default: false
+        description: "Windows x64 CUDA"
+      win_arm64:
+        type: boolean
+        default: false
+        description: "Windows ARM64 DirectML"
+      osx_arm64:
+        type: boolean
+        default: false
+        description: "macOS ARM64"
+      linux_x64:
+        type: boolean
+        default: true
+        description: "Linux x64"
+      linux_arm64:
+        type: boolean
+        default: false
+        description: "Linux ARM64"
 
 # Keep same-trigger-type runs from overlapping, e.g. a slow scheduled build
 # still running when the next day's cron fires.
@@ -50,43 +78,33 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
       - id: check
-        # Scheduled runs skip the build entirely when master hasn't moved
-        # since the last alpha release, so a quiet day publishes nothing.
         if: github.event_name == 'schedule'
         run: |
           latest_tag=$(git tag --list '*-alpha' | sort -V | tail -1)
           if [ -z "$latest_tag" ]; then
             echo "skip=false" >> "$GITHUB_OUTPUT"
+          elif [ "$(git rev-list -n 1 "$latest_tag")" = "$(git rev-parse HEAD)" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
           else
-            last_sha=$(git rev-list -n 1 "$latest_tag")
-            head_sha=$(git rev-parse HEAD)
-            if [ "$last_sha" = "$head_sha" ]; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "skip=false" >> "$GITHUB_OUTPUT"
-            fi
+            echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
       - id: nv
         if: steps.check.outputs.skip != 'true'
         env:
-          # Scheduled runs always build and publish an alpha release.
-          EVENT: ${{ github.event_name }}
           CHANNEL: ${{ github.event_name == 'schedule' && 'alpha' || inputs.channel }}
           VERSION: ${{ inputs.version }}
           RELEASE: ${{ github.event_name == 'schedule' && 'true' || inputs.release }}
           DRAFT: ${{ github.event_name == 'schedule' && 'false' || inputs.draft }}
         run: |
           set -u
-          # Alpha is the only auto-versioned channel; stable and beta take
-          # the version from the dispatch input.
           if [ "$CHANNEL" = alpha ]; then
             git ls-remote --tags origin > tags.txt
             version=$(python .github/scripts/next-version.py < tags.txt)
             tag="$version-alpha"
             name="$version Alpha"
           else
-            if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+$'; then
-              echo "::error::version must be X.Y.Z for the $CHANNEL channel (got '$VERSION')"
+            if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+([.][0-9]+){2,3}$'; then
+              echo "::error::version must be X.Y.Z or X.Y.Z.N for the $CHANNEL channel (got '$VERSION')"
               exit 1
             fi
             version="$VERSION"
@@ -106,20 +124,41 @@ jobs:
             echo "release=$RELEASE"
             echo "draft=$DRAFT"
           } | tee -a "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+
+  select-targets:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - id: targets
+        env:
+          WIN_X64_DIRECTML: ${{ github.event_name == 'schedule' && 'true' || inputs.win_x64_directml }}
+          WIN_X64_CUDA: ${{ github.event_name == 'schedule' && 'false' || inputs.win_x64_cuda }}
+          WIN_ARM64: ${{ github.event_name == 'schedule' && 'false' || inputs.win_arm64 }}
+          OSX_ARM64: ${{ github.event_name == 'schedule' && 'false' || inputs.osx_arm64 }}
+          LINUX_X64: ${{ github.event_name == 'schedule' && 'true' || inputs.linux_x64 }}
+          LINUX_ARM64: ${{ github.event_name == 'schedule' && 'false' || inputs.linux_arm64 }}
+        run: |
+          targets=()
+          add() { targets+=("$1"); }
+          [[ "$WIN_X64_DIRECTML" == true ]] && add '{"name":"win-x64-directml","rid":"win-x64","arch":"x64","os":"win","runs-on":"windows-latest","onnx_provider":"DirectML"}'
+          [[ "$WIN_X64_CUDA" == true ]] && add '{"name":"win-x64-cuda","rid":"win-x64","arch":"x64","os":"win","runs-on":"windows-latest","onnx_provider":"CUDA"}'
+          [[ "$WIN_ARM64" == true ]] && add '{"name":"win-arm64","rid":"win-arm64","arch":"arm64","os":"win","runs-on":"windows-latest","onnx_provider":"DirectML"}'
+          [[ "$OSX_ARM64" == true ]] && add '{"name":"osx-arm64","rid":"osx-arm64","arch":"arm64","os":"osx","runs-on":"macos-latest","onnx_provider":"Default"}'
+          [[ "$LINUX_X64" == true ]] && add '{"name":"linux-x64","rid":"linux-x64","arch":"x64","os":"linux","runs-on":"ubuntu-latest","linuxarch":"x86_64","onnx_provider":"Default"}'
+          [[ "$LINUX_ARM64" == true ]] && add '{"name":"linux-arm64","rid":"linux-arm64","arch":"arm64","os":"linux","runs-on":"ubuntu-latest","linuxarch":"aarch64","onnx_provider":"Default"}'
+          matrix=$(printf '%s\n' "${targets[@]}" | jq -sc '{arch:.}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
-    needs: next-version
+    needs: [next-version, select-targets]
     if: needs.next-version.outputs.skip != 'true'
     runs-on: ${{ matrix.arch.runs-on }}
 
     strategy:
       fail-fast: false
       matrix:
-        arch:
-          - { name: win-x64, rid: win-x64, arch: x64, os: win, runs-on: windows-latest }
-          - { name: win-arm64, rid: win-arm64, arch: arm64, os: win, runs-on: windows-latest }
-          - { name: osx-arm64, rid: osx-arm64, arch: arm64, os: osx, runs-on: macos-latest }
-          - { name: linux-x64, rid: linux-x64, arch: x64, os: linux, runs-on: ubuntu-latest, linuxarch: x86_64}
-          - { name: linux-arm64, rid: linux-arm64, arch: arm64, os: linux, runs-on: ubuntu-latest, linuxarch: aarch64}
+        arch: ${{ fromJSON(needs.select-targets.outputs.matrix).arch }}
 
     steps:
       # Setup
@@ -133,9 +172,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - uses: repolevedavaj/install-nsis@v1
-        with:
-          nsis-version: '3.11'
+      - name: Install NSIS via Chocolatey
+        run: |
+          for ($i = 1; $i -le 3; $i++) {
+            choco install nsis --version=3.11 --no-progress
+            if ($LASTEXITCODE -eq 0) { exit 0 }
+            Write-Warning "choco install nsis failed (attempt $i/3, exit code $LASTEXITCODE)"
+            Start-Sleep -Seconds 10
+          }
+          exit $LASTEXITCODE
         if: ${{ matrix.arch.os == 'win' }}
       - uses: justalemon/VersionPatcher@v0.7.1
         with:
@@ -144,35 +189,70 @@ jobs:
 
       # Test
       - name: Test
-        run: dotnet run --project OpenUtau.Test/OpenUtau.Test.csproj
+        run: dotnet test OpenUtau.Test
 
       # Build
       - name: Restore
-        run: dotnet restore OpenUtau -r ${{ matrix.arch.rid }}
+        run: dotnet restore OpenUtau -r ${{ matrix.arch.rid }} -p:OnnxRuntimeProvider=${{ matrix.arch.onnx_provider }}
 
       - name: Build (Windows and Linux)
-        run: dotnet publish OpenUtau -c Release -r ${{ matrix.arch.rid }} --self-contained true -o bin/${{ matrix.arch.name }}/
+        run: dotnet publish OpenUtau -c Release -r ${{ matrix.arch.rid }} --self-contained true -p:OnnxRuntimeProvider=${{ matrix.arch.onnx_provider }} -o bin/${{ matrix.arch.name }}/
         if: ${{ matrix.arch.os != 'osx' }}
 
       - name: Build (MacOS)
         run: dotnet msbuild OpenUtau -t:BundleApp -p:Configuration=Release -p:RuntimeIdentifier=${{ matrix.arch.rid }} -p:UseAppHost=true -p:SelfContained=true -p:OutputPath=../bin/${{ matrix.arch.name }}/
         if: ${{ matrix.arch.os == 'osx' }}
+      
+      - name: Ensure macOS app bundle
+        if: ${{ matrix.arch.os == 'osx' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="bin/${{ matrix.arch.name }}/publish"
+          APP="$OUT/UtauV.app"
+          if [ ! -d "$APP" ]; then
+            echo "BundleApp did not produce an app bundle; creating $APP"
+            TMP="${OUT}.payload"
+            rm -rf "$TMP" "$APP"
+            mv "$OUT" "$TMP"
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+            cp -R "$TMP/"* "$APP/Contents/MacOS/"
+            cp OpenUtau/Assets/OpenUtau.icns "$APP/Contents/Resources/OpenUtau.icns"
+            chmod +x "$APP/Contents/MacOS/UtauV"
+            cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>UtauV</string>
+            <key>CFBundleDisplayName</key><string>UtauV</string>
+            <key>CFBundleIdentifier</key><string>asoqwer.UtauV</string>
+            <key>CFBundleExecutable</key><string>UtauV</string>
+            <key>CFBundleIconFile</key><string>OpenUtau.icns</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>0.0.0</string>
+            <key>CFBundleShortVersionString</key><string>0.0.0</string>
+            <key>NSPrincipalClass</key><string>NSApplication</string>
+          </dict></plist>
+          PLIST
+          fi
 
       - name: Add Liquid Glass icon (macOS)
         run: |
           sudo xcode-select -s /Applications/Xcode_26.2.app
           chmod +x .github/scripts/add-liquid-glass-icon.sh
+          APP=$(find bin/${{ matrix.arch.name }}/publish -maxdepth 1 -name "*.app" -type d | head -1)
+          test -n "$APP"
           .github/scripts/add-liquid-glass-icon.sh \
-            bin/${{ matrix.arch.name }}/publish/OpenUtau.app \
-            OpenUtau/Assets/OpenUtau.icon \
-            OpenUtau
+            "$APP" \
+            OpenUtau/Assets/OpenUTAU.icon \
+            OpenUTAU
         if: ${{ matrix.arch.os == 'osx' }}
 
       # The macOS runner is a plugin execution provider: without its library in the
       # bundle the app silently falls back to CPU, so fail the build here instead.
       - name: Verify WebGPU execution provider is bundled (macOS)
         run: |
-          app="bin/${{ matrix.arch.name }}/publish/OpenUtau.app"
+          app="bin/${{ matrix.arch.name }}/publish/UtauV.app"
           lib=$(find "$app" -name 'libonnxruntime_providers_webgpu.dylib' -print -quit)
           if [ -z "$lib" ]; then
             echo "::error::libonnxruntime_providers_webgpu.dylib is missing from $app"
@@ -183,7 +263,7 @@ jobs:
         if: ${{ matrix.arch.os == 'osx' }}
 
       - name: Write release channel info
-        run: "@{Channel='${{ needs.next-version.outputs.channel }}'} | ConvertTo-Json > bin/${{ matrix.arch.name }}/prefs-default.json"
+        run: "@{Channel='${{ needs.next-version.outputs.channel }}'; Beta=$${{ needs.next-version.outputs.channel == 'beta' }}} | ConvertTo-Json > bin/${{ matrix.arch.name }}/prefs-default.json"
         shell: pwsh
 
       # Create Zip
@@ -194,45 +274,94 @@ jobs:
           mkdir Microsoft.AI.DirectML
           tar -xf Microsoft.AI.DirectML.nupkg -C Microsoft.AI.DirectML
           copy /y Microsoft.AI.DirectML\bin\${{ matrix.arch.arch }}-${{ matrix.arch.os }}\DirectML.dll bin\${{ matrix.arch.name }}\
-        if: ${{ matrix.arch.os == 'win' }}
+        if: ${{ matrix.arch.os == 'win' && matrix.arch.onnx_provider == 'DirectML' }}
 
       - name: Set executable permission
-        run: chmod +x bin/${{ matrix.arch.name }}/OpenUtau
-        if: ${{ matrix.arch.os == 'linux' }}
+        if: ${{ matrix.arch.os == 'win' || matrix.arch.os == 'linux' }}
+        shell: bash
+        run: |
+          SRC="bin/${{ matrix.arch.name }}"
+          PAYLOAD="$SRC/.bin"
+          mkdir -p "$PAYLOAD" "$SRC/Data"
+          find "$SRC" -mindepth 1 -maxdepth 1 ! -name 'UtauV' ! -name 'UtauV.exe' ! -name 'prefs-default.json' ! -name '.bin' ! -name 'Data' -exec mv {} "$PAYLOAD/" \;
+          if [ "${{ matrix.arch.os }}" = "win" ]; then
+            mv "$SRC/UtauV.exe" "$PAYLOAD/UtauV.exe"
+          else
+            mv "$SRC/UtauV" "$PAYLOAD/UtauV"
+          fi
+          mv "$PAYLOAD" "$SRC/bin"
+          if [ "${{ matrix.arch.os }}" = "linux" ]; then
+            printf '%s\n' '#!/bin/sh' 'exec "$(dirname "$0")/bin/UtauV" "$@"' > "$SRC/UtauV"
+            chmod +x "$SRC/UtauV"
+          fi
+
+      - name: Build portable launcher
+        if: ${{ matrix.arch.os == 'win' }}
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\Common7\Tools\VsDevCmd.bat`" -arch=${{ matrix.arch.arch }} -host_arch=amd64 && rc /nologo /fo bin\${{ matrix.arch.name }}\UtauVLauncher.res OpenUtau\Assets\UtauVLauncher.rc && cl /nologo /O2 /DUNICODE /D_UNICODE /Fe:bin\${{ matrix.arch.name }}\UtauV.exe /Fo:bin\${{ matrix.arch.name }}\UtauVLauncher.obj OpenUtau\Assets\UtauVLauncher.c bin\${{ matrix.arch.name }}\UtauVLauncher.res && del /q bin\${{ matrix.arch.name }}\UtauVLauncher.res bin\${{ matrix.arch.name }}\UtauVLauncher.obj"
 
       - name: Zip
         run: |
           cd bin/${{ matrix.arch.name }}
-          7z a ../../OpenUtau-${{ matrix.arch.name }}.zip *
+          7z a ../../UtauV-${{ matrix.arch.name }}.zip *
         if: ${{ matrix.arch.os == 'win' }}
 
       - name: Tar.gz
         run: |
           cd bin/${{ matrix.arch.name }}
-          tar -czf ../../OpenUtau-${{ matrix.arch.name }}.tar.gz *
+          tar -czf ../../UtauV-${{ matrix.arch.name }}.tar.gz *
         if: ${{ matrix.arch.os == 'linux' }}
 
       # Create Installer
       - name: Get VC Redist
         run: |
           curl https://aka.ms/vs/17/release/vc_redist.${{ matrix.arch.arch }}.exe -o vc_redist.${{ matrix.arch.arch }}.exe
-        if: ${{ matrix.arch.os == 'win' }}
+        if: ${{ matrix.arch.os == 'win' && (matrix.arch.onnx_provider == 'DirectML' || matrix.arch.onnx_provider == 'CUDA') }}
 
       - name: Create Installer
         uses: joncloud/makensis-action@v4.1
         with:
           script-file: OpenUtau.nsi
-          arguments: "-DPRODUCT_VERSION=${{ needs.next-version.outputs.version }} -DARCH=${{ matrix.arch.arch }}"
-        if: ${{ matrix.arch.os == 'win' }}
+          arguments: "-DPRODUCT_VERSION=${{ needs.next-version.outputs.version }} -DARCH=${{ matrix.arch.arch }} -DBUILD_DIR=bin/${{ matrix.arch.name }} -DOUTPUT_NAME=UtauV-${{ matrix.arch.name }}.exe"
+        if: ${{ matrix.arch.os == 'win' && (matrix.arch.onnx_provider == 'DirectML' || matrix.arch.onnx_provider == 'CUDA') }}
 
       # Create Dmg
       - name: Create Dmg
         run: |
           npm install -g create-dmg
-          cp OpenUtau/Assets/OpenUtau.icns bin/${{ matrix.arch.name }}/publish/OpenUtau.app/Contents/Resources/
-          create-dmg bin/${{ matrix.arch.name }}/publish/OpenUtau.app || true
-          mv *.dmg OpenUtau-${{ matrix.arch.name }}.dmg
-          codesign -fvs - OpenUtau-${{ matrix.arch.name }}.dmg
+          APP=$(find bin/${{ matrix.arch.name }}/publish -maxdepth 1 -name "*.app" -type d | head -1)
+          if [ -z "$APP" ]; then
+            APP=bin/${{ matrix.arch.name }}/publish/UtauV.app
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+            cp -R bin/${{ matrix.arch.name }}/publish/* "$APP/Contents/MacOS/"
+            cp OpenUtau/Assets/OpenUtau.icns "$APP/Contents/Resources/OpenUtau.icns"
+            cat > "$APP/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>UtauV</string>
+            <key>CFBundleDisplayName</key><string>UtauV</string>
+            <key>CFBundleIdentifier</key><string>asoqwer.UtauV</string>
+            <key>CFBundleExecutable</key><string>UtauV</string>
+            <key>CFBundleIconFile</key><string>UtauV.icns</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>0.0.0</string>
+            <key>CFBundleShortVersionString</key><string>0.0.0</string>
+            <key>LSMinimumSystemVersion</key><string>10.13</string>
+            <key>NSPrincipalClass</key><string>NSApplication</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          fi
+          cp OpenUtau/Assets/OpenUtau.icns "$APP/Contents/Resources/UtauV.icns"
+          create-dmg "$APP" || true
+          mv *.dmg UtauV-${{ matrix.arch.name }}.dmg
+          codesign -fvs - UtauV-${{ matrix.arch.name }}.dmg
         if: ${{ matrix.arch.os == 'osx' }}
 
       # Create Appimage
@@ -244,16 +373,16 @@ jobs:
         if: ${{ matrix.arch.os == 'linux' }}
 
       - name: Create appimage
+        env:
+          ARCH: ${{ matrix.arch.linuxarch }}
+          LINUXDEPLOY_OUTPUT_APP_NAME: UtauV-linux
         run: |
           cp OpenUtau/Assets/OpenUtau.desktop bin/${{ matrix.arch.name }}
-          cp OpenUtau/Assets/OpenUtau.png bin/${{ matrix.arch.name }}
+          cp OpenUtau/Assets/OpenUtau.png bin/${{ matrix.arch.name }}/UtauV.png
           cp OpenUtau/Assets/OpenUtau.png bin/${{ matrix.arch.name }}/.DirIcon
           cp OpenUtau/Assets/AppRun bin/${{ matrix.arch.name }}
           chmod 755 bin/${{ matrix.arch.name }}/AppRun
-          ARCH=${{ matrix.arch.linuxarch }} linuxdeploy --appdir bin/${{ matrix.arch.name }} --output appimage
-          # linuxdeploy names the output by linux arch (OpenUtau-x86_64.AppImage);
-          # rename to the matrix name so artifact, file, and release all match.
-          mv OpenUtau-${{ matrix.arch.linuxarch }}.AppImage OpenUtau-${{ matrix.arch.name }}.AppImage
+          linuxdeploy --appdir bin/${{ matrix.arch.name }} --output appimage
         if: ${{ matrix.arch.os == 'linux' }}
 
       # Always upload so successful legs keep their artifacts even when the
@@ -262,37 +391,36 @@ jobs:
       # Upload Artifacts
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenUtau-${{ matrix.arch.name }}.tar.gz
-          path: OpenUtau-${{ matrix.arch.name }}.tar.gz
+          name: UtauV-${{ matrix.arch.name }}.tar.gz
+          path: UtauV-${{ matrix.arch.name }}.tar.gz
         if: ${{ matrix.arch.os == 'linux' }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenUtau-${{ matrix.arch.name }}.zip
-          path: OpenUtau-${{ matrix.arch.name }}.zip
+          name: UtauV-${{ matrix.arch.name }}.zip
+          path: UtauV-${{ matrix.arch.name }}.zip
         if: ${{ matrix.arch.os == 'win' }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenUtau-${{ matrix.arch.name }}.exe
-          path: OpenUtau-${{ matrix.arch.name }}.exe
-        if: ${{ matrix.arch.os == 'win' }}
-
+          name: UtauV-${{ matrix.arch.name }}.exe
+          path: UtauV-${{ matrix.arch.name }}.exe
+        if: ${{ matrix.arch.os == 'win' && (matrix.arch.onnx_provider == 'DirectML' || matrix.arch.onnx_provider == 'CUDA') }}
+      
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenUtau-${{ matrix.arch.name }}.AppImage
-          path: OpenUtau-${{ matrix.arch.name }}.AppImage
+          name: UtauV-${{ matrix.arch.name }}.AppImage
+          path: UtauV-linux-${{ matrix.arch.linuxarch }}.AppImage
         if: ${{ matrix.arch.os == 'linux' }}
 
       - uses: actions/upload-artifact@v4
         with:
-          name: OpenUtau-${{ matrix.arch.name }}.dmg
-          path: OpenUtau-${{ matrix.arch.name }}.dmg
+          name: UtauV-${{ matrix.arch.name }}.dmg
+          path: UtauV-${{ matrix.arch.name }}.dmg
         if: ${{ matrix.arch.os == 'osx' }}
 
   release:
-    # needs: build means this job only runs when EVERY matrix leg succeeded,
-    # so a release is never published from a partially failed build.
+    # needs: build means this job runs only after every selected matrix leg succeeds.
     needs: [next-version, build]
     if: needs.next-version.outputs.release == 'true'
     runs-on: ubuntu-latest
@@ -302,46 +430,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: OpenUtau-win-x64.zip
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-win-x64.exe
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-win-arm64.zip
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-win-arm64.exe
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-osx-arm64.dmg
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-linux-x64.tar.gz
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-linux-x64.AppImage
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-linux-arm64.tar.gz
-      - uses: actions/download-artifact@v4
-        with:
-          name: OpenUtau-linux-arm64.AppImage
+          pattern: UtauV-*
+          merge-multiple: true
 
-      # Appcast
       - name: Appcast
+        shell: bash
         run: |
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=windows -r=win-x64 -f=OpenUtau-win-x64.zip
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=windows -r=win-x64-installer -f=OpenUtau-win-x64.exe
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=windows -r=win-arm64 -f=OpenUtau-win-arm64.zip
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=windows -r=win-arm64-installer -f=OpenUtau-win-arm64.exe
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=macos -r=osx-arm64 -f=OpenUtau-osx-arm64.dmg
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=linux -r=linux-x64 -f=OpenUtau-linux-x64.tar.gz
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=linux -r=linux-arm64 -f=OpenUtau-linux-arm64.tar.gz
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=linux -r=linux-x64-appimage -f=OpenUtau-linux-x64.AppImage
-          python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} -o=linux -r=linux-arm64-appimage -f=OpenUtau-linux-arm64.AppImage
+          set -euo pipefail
+          for file in UtauV-*.zip UtauV-*.exe UtauV-*.dmg UtauV-*.tar.gz UtauV-*.AppImage; do
+            [ -f "$file" ] || continue
+            case "$file" in
+              *.zip) os=windows; rid="${file#UtauV-}"; rid="${rid%.zip}" ;;
+              *.exe) os=windows; rid="${file#UtauV-}"; rid="${rid%.exe}"-installer ;;
+              *.dmg) os=macos; rid="${file#UtauV-}"; rid="${rid%.dmg}" ;;
+              *.tar.gz) os=linux; rid="${file#UtauV-}"; rid="${rid%.tar.gz}" ;;
+              *.AppImage) os=linux; rid="${file#UtauV-}"; rid="${rid%.AppImage}"-appimage ;;
+            esac
+            python appcast.py -v=${{ needs.next-version.outputs.version }} --tag=${{ needs.next-version.outputs.tag }} --repo=${{ github.repository }} -o="$os" -r="$rid" -f="$file"
+          done
 
-      # Release
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
@@ -351,15 +458,103 @@ jobs:
           draft: ${{ needs.next-version.outputs.draft }}
           files: |
             appcast.*.xml
-            OpenUtau-*.zip
-            OpenUtau-*.exe
-            OpenUtau-*.dmg
-            OpenUtau-*.tar.gz
-            OpenUtau-*.AppImage
+            UtauV-*.zip
+            UtauV-*.exe
+            UtauV-*.dmg
+            UtauV-*.tar.gz
+            UtauV-*.AppImage
           body: |
-            See [Getting Started](https://github.com/stakira/OpenUtau/wiki/Getting-Started) for how to use.
+            ## Downloads
 
-            If you encountered issues, see [FAQ](https://github.com/stakira/OpenUtau/wiki/FAQ)
+            ### Windows
 
-            ## macOS says "This app is damaged"
-            Open a terminal and run `xattr -rc /Applications/OpenUtau.app`. Try opening OpenUtau again.
+            **DirectML builds** (recommended for most users - works on AMD, Intel, and NVIDIA GPUs):
+            - [Installer (64-bit DirectML)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-win-x64-directml.exe)
+            - [Portable ZIP (64-bit DirectML)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-win-x64-directml.zip)
+            - [Installer (ARM64)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-win-arm64.exe)
+            - [Portable ZIP (ARM64)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-win-arm64.zip)
+
+            **CUDA builds** (NVIDIA GPUs only - requires CUDA 12.x + cuDNN 9.x):
+            - [Installer (64-bit CUDA)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-win-x64-cuda.exe)
+            - [Portable ZIP (64-bit CUDA)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-win-x64-cuda.zip)
+
+            ### macOS
+            - [Apple Silicon (.dmg)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-osx-arm64.dmg)
+
+            ### Linux
+            - [64-bit (.tar.gz)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-linux-x64.tar.gz)
+            - [64-bit AppImage](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-linux-x86_64.AppImage)
+            - [ARM64 (.tar.gz)](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-linux-arm64.tar.gz)
+            - [ARM64 AppImage](https://github.com/${{ github.repository }}/releases/download/${{ needs.next-version.outputs.tag }}/UtauV-linux-aarch64.AppImage)
+
+            ### Removed platforms
+            Windows x86 and Intel macOS builds are no longer provided. The project moved to Avalonia 12 and .NET 10, whose current supported runtime and dependency set targets 64-bit Windows, Apple Silicon macOS, and the listed Linux architectures.
+
+            ---
+
+            ## Which build should I download?
+
+            **Windows users:**
+            - **Most users:** Download **DirectML** builds - they work without extra GPU setup
+            - **NVIDIA users who want maximum performance:** Download the **CUDA** build and install CUDA 12.x + cuDNN 9.x
+            - **ARM devices:** Download the ARM64 build
+
+            **macOS users:**
+            - **Apple Silicon (M1/M2/M3 and newer):** Download `osx-arm64`
+            - If macOS says the app is damaged, run `xattr -rc /Applications/UtauV.app` in Terminal
+
+            **Linux users:**
+            - **Most systems:** Download `linux-x64`
+            - **ARM devices:** Download `linux-arm64`
+
+            See [Getting Started](https://github.com/openutau/OpenUtau/wiki/Getting-Started) for setup instructions and the [FAQ](https://github.com/openutau/OpenUtau/wiki/FAQ) for troubleshooting.
+
+  notify-discord-release:
+    needs: [next-version, build]
+    if: ${{ needs.next-version.outputs.release == 'true' && needs.next-version.outputs.draft != 'true' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send release notification
+        uses: actions/github-script@v7
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASES_WEBHOOK_URL }}
+          RELEASE_NAME: ${{ needs.next-version.outputs.name }}
+          RELEASE_TAG: ${{ needs.next-version.outputs.tag }}
+          RELEASE_CHANNEL: ${{ needs.next-version.outputs.channel }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ needs.next-version.outputs.tag }}
+        with:
+          script: |
+            const webhook = process.env.DISCORD_WEBHOOK_URL;
+            if (!webhook) {
+              core.setFailed('Set the DISCORD_RELEASES_WEBHOOK_URL repository secret before enabling notifications.');
+              return;
+            }
+            const stable = process.env.RELEASE_CHANNEL === 'stable';
+            const brandImage = `https://raw.githubusercontent.com/${context.repo.owner}/${context.repo.repo}/${context.sha}/OpenUtau/Assets/OpenUtau.png`;
+            const release = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag: process.env.RELEASE_TAG,
+            });
+            const channelName = stable
+              ? 'Stable'
+              : process.env.RELEASE_CHANNEL.charAt(0).toUpperCase() + process.env.RELEASE_CHANNEL.slice(1);
+            const version = process.env.RELEASE_NAME.replace(/\s+(Alpha|Beta)$/i, '');
+            const releaseImage = `https://opengraph.githubassets.com/1/${context.repo.owner}/${context.repo.repo}/releases/tag/${process.env.RELEASE_TAG}`;
+            const response = await fetch(webhook, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                allowed_mentions: { parse: [] },
+                embeds: [{
+                  title: `New ${channelName} release: v${version}`,
+                  url: process.env.RELEASE_URL,
+                  description: release.data.body || `Release ${process.env.RELEASE_TAG}`,
+                  color: stable ? 5763719 : 16753920,
+                  image: { url: releaseImage },
+                }],
+              }),
+            });
+            if (!response.ok) {
+              throw new Error(`Discord webhook returned ${response.status}: ${await response.text()}`);
+            }

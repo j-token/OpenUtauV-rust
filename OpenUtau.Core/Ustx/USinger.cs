@@ -13,9 +13,9 @@ namespace OpenUtau.Core.Ustx {
         public string Phonetic { get; private set; }
         public string Set { get; private set; }
         public USubbank[] Subbanks { get; private set; }
-        public string Color { get => Subbanks == null ? string.Empty : string.Join(", ", Subbanks.Select(x => string.IsNullOrWhiteSpace(x.Color) ? "(main)" : x.Color)); }
-        public string Prefix { get => Subbanks?.First()?.Prefix ?? string.Empty; }
-        public string Suffix { get => Subbanks?.First()?.Suffix ?? string.Empty; }
+        public string Color { get => string.Join(", ", Subbanks.Select(x => string.IsNullOrWhiteSpace(x.Color) ? "(main)" : x.Color)); }
+        public string Prefix { get => Subbanks.First().Prefix; }
+        public string Suffix { get => Subbanks.First().Suffix; }
         public string File { get; private set; }
         public string DisplayFile { get; private set; }
         public double Offset {
@@ -183,7 +183,7 @@ namespace OpenUtau.Core.Ustx {
         }
     }
 
-    [Flags] public enum USingerType { Classic = 0x1, Enunu = 0x2, Vogen = 0x4, DiffSinger = 0x5, Voicevox = 0x6 }
+    [Flags] public enum USingerType { Classic = 0x1, Enunu = 0x2, Vogen = 0x4, DiffSinger = 0x5, Voicevox = 0x6, Neutrino = 0x7, Coeiroink = 0x8 }
 
     public static class SingerTypeUtils {
         public static Dictionary<USingerType?, string> SingerTypeNames = new Dictionary<USingerType?, string>(){
@@ -191,6 +191,8 @@ namespace OpenUtau.Core.Ustx {
             {USingerType.Enunu, "enunu"},
             {USingerType.DiffSinger, "diffsinger"},
             {USingerType.Voicevox, "voicevox"},
+            {USingerType.Neutrino, "neutrino"},
+            {USingerType.Coeiroink, "coeiroink"},
         };
 
         public static Dictionary<string, USingerType> SingerTypeFromName = new Dictionary<string, USingerType>(){
@@ -198,6 +200,8 @@ namespace OpenUtau.Core.Ustx {
             {"enunu", USingerType.Enunu},
             {"diffsinger", USingerType.DiffSinger},
             {"voicevox", USingerType.Voicevox},
+            {"neutrino", USingerType.Neutrino},
+            {"coeiroink", USingerType.Coeiroink},
         };
 
     }
@@ -212,6 +216,7 @@ namespace OpenUtau.Core.Ustx {
         public virtual USingerType SingerType { get; }
         public virtual string BasePath { get; }
         public virtual string Author { get; }
+        public virtual string Team { get; }
         public virtual string Voice { get; }
         public virtual string Location { get; }
         public virtual string Web { get; }
@@ -223,6 +228,8 @@ namespace OpenUtau.Core.Ustx {
         public virtual string Portrait { get; }
         public virtual float PortraitOpacity { get; }
         public virtual int PortraitHeight { get; }
+        public virtual IReadOnlyDictionary<string, string> LipSyncPortraits => null;
+        public virtual IReadOnlyDictionary<string, string> LipSyncAvatars => null;
         public virtual string Sample { get; }
         public virtual string DefaultPhonemizer { get; }
         public virtual Encoding TextFileEncoding => Encoding.UTF8;
@@ -296,6 +303,8 @@ namespace OpenUtau.Core.Ustx {
 
         public virtual Dictionary<string, UOto> GetSuggestions(string text, bool isAlias) { return new Dictionary<string, UOto>(); }
         public virtual byte[] LoadPortrait() => null;
+        public virtual byte[] LoadLipSyncPortrait(string vowel) => null;
+        public virtual byte[] LoadLipSyncAvatar(string vowel) => null;
         public virtual byte[] LoadSample() => null;
         public override string ToString() => LocalizedName;
         public bool Equals(USinger other) {
@@ -321,6 +330,8 @@ namespace OpenUtau.Core.Ustx {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
         }
 
+        public virtual bool HoldsMemory => false;
+
         /// <summary>
         /// Some types of singers store their data in memory when rendering.
         /// This method is called when the singer is no longer used.
@@ -329,5 +340,8 @@ namespace OpenUtau.Core.Ustx {
         /// - this method may be called even when the singer has not been used
         /// </summary>
         public virtual void FreeMemory() { }
+        public string Fingerprint { get; set; } = string.Empty;
+        public bool IsOutdated => SingerManager.Inst.IsOutdated(this);
+        public USinger? GetLatestVersion() => SingerManager.Inst.GetReplacement(this) ?? this;
     }
 }

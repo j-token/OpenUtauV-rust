@@ -13,6 +13,10 @@ namespace OpenUtau.App.Views {
             TextBox.AttachedToVisualTree += (s, e) => { TextBox.SelectAll(); TextBox.Focus(); };
         }
 
+        public void SetWatermark(string watermark) {
+            TextBox.PlaceholderText = watermark;
+        }
+
         public void SetPrompt(string prompt) {
             Prompt.IsVisible = true;
             Prompt.Text = prompt;
@@ -20,6 +24,7 @@ namespace OpenUtau.App.Views {
 
         public void SetText(string text) {
             TextBox.Text = text;
+            TextBox.SelectAll();
         }
 
         private void OkButtonClick(object? sender, RoutedEventArgs e) {

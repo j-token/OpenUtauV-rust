@@ -1,6 +1,8 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reactive.Linq;
+using static ReactiveUI.Primitives.SubscribeExtensions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -8,11 +10,13 @@ using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Threading;
 using OpenUtau.App.ViewModels;
+using OpenUtau.App.Roflofic;
 using OpenUtau.Core;
+using OpenUtau.Core.Render;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
+using OpenUtau.Colors;
 using ReactiveUI;
-using ReactiveUI.Primitives;
 
 namespace OpenUtau.App.Controls {
     class NotesCanvas : Control {
@@ -56,26 +60,38 @@ namespace OpenUtau.App.Controls {
                 nameof(ShowVibrato),
                 o => o.ShowVibrato,
                 (o, v) => o.ShowVibrato = v);
+        public static readonly DirectProperty<NotesCanvas, bool> ShowPlaybackNoteHighlightProperty =
+            AvaloniaProperty.RegisterDirect<NotesCanvas, bool>(nameof(ShowPlaybackNoteHighlight),
+                o => o.ShowPlaybackNoteHighlight, (o, v) => o.ShowPlaybackNoteHighlight = v);
+        public static readonly DirectProperty<NotesCanvas, bool> ShowPlaybackNoteBounceProperty =
+            AvaloniaProperty.RegisterDirect<NotesCanvas, bool>(nameof(ShowPlaybackNoteBounce),
+                o => o.ShowPlaybackNoteBounce, (o, v) => o.ShowPlaybackNoteBounce = v);
+        public static readonly DirectProperty<NotesCanvas, bool> ShowPlaybackNoteOrbitProperty =
+            AvaloniaProperty.RegisterDirect<NotesCanvas, bool>(nameof(ShowPlaybackNoteOrbit),
+                o => o.ShowPlaybackNoteOrbit, (o, v) => o.ShowPlaybackNoteOrbit = v);
+        public static readonly DirectProperty<NotesCanvas, int> PlayPosTickProperty =
+            AvaloniaProperty.RegisterDirect<NotesCanvas, int>(nameof(PlayPosTick),
+                o => o.PlayPosTick, (o, v) => o.PlayPosTick = v);
         public static readonly DirectProperty<NotesCanvas, bool> ShowPhonemizerTagsProperty =
             AvaloniaProperty.RegisterDirect<NotesCanvas, bool>(
                 nameof(ShowPhonemizerTags),
                 o => o.ShowPhonemizerTags,
                 (o, v) => o.ShowPhonemizerTags = v);
-        public static readonly DirectProperty<NotesCanvas, bool> ShowPlaybackNoteHighlightProperty =
+        public static readonly DirectProperty<NotesCanvas, bool> ShowPhonemePanelProperty =
             AvaloniaProperty.RegisterDirect<NotesCanvas, bool>(
-                nameof(ShowPlaybackNoteHighlight),
-                o => o.ShowPlaybackNoteHighlight,
-                (o, v) => o.ShowPlaybackNoteHighlight = v);
-        public static readonly DirectProperty<NotesCanvas, bool> ShowPlaybackNoteBounceProperty =
+                nameof(ShowPhonemePanel),
+                o => o.ShowPhonemePanel,
+                (o, v) => o.ShowPhonemePanel = v);
+        public static readonly DirectProperty<NotesCanvas, bool> PitchEditModeProperty =
             AvaloniaProperty.RegisterDirect<NotesCanvas, bool>(
-                nameof(ShowPlaybackNoteBounce),
-                o => o.ShowPlaybackNoteBounce,
-                (o, v) => o.ShowPlaybackNoteBounce = v);
-        public static readonly DirectProperty<NotesCanvas, int> PlayPosTickProperty =
-            AvaloniaProperty.RegisterDirect<NotesCanvas, int>(
-                nameof(PlayPosTick),
-                o => o.PlayPosTick,
-                (o, v) => o.PlayPosTick = v);
+                nameof(PitchEditMode),
+                o => o.PitchEditMode,
+                (o, v) => o.PitchEditMode = v);
+        public static readonly DirectProperty<NotesCanvas, double> PitchEditDimProperty =
+            AvaloniaProperty.RegisterDirect<NotesCanvas, double>(
+                nameof(PitchEditDim),
+                o => o.PitchEditDim,
+                (o, v) => o.PitchEditDim = v);
 
         public double TickWidth {
             get => tickWidth;
@@ -109,21 +125,42 @@ namespace OpenUtau.App.Controls {
             get => showVibrato;
             private set => SetAndRaise(ShowVibratoProperty, ref showVibrato, value);
         }
-        public bool ShowPhonemizerTags {
-            get => showPhonemizerTags;
-            private set => SetAndRaise(ShowPhonemizerTagsProperty, ref showPhonemizerTags, value);
-        }
         public bool ShowPlaybackNoteHighlight {
             get => showPlaybackNoteHighlight;
-            private set => SetAndRaise(ShowPlaybackNoteHighlightProperty, ref showPlaybackNoteHighlight, value);
+            private set => SetAndRaise(ShowPlaybackNoteHighlightProperty, ref showPlaybackNoteHighlight, value && !Preferences.Default.LowPerformanceMode);
         }
         public bool ShowPlaybackNoteBounce {
             get => showPlaybackNoteBounce;
-            private set => SetAndRaise(ShowPlaybackNoteBounceProperty, ref showPlaybackNoteBounce, value);
+            private set => SetAndRaise(ShowPlaybackNoteBounceProperty, ref showPlaybackNoteBounce, value && !Preferences.Default.LowPerformanceMode);
+        }
+        public bool ShowPlaybackNoteOrbit {
+            get => showPlaybackNoteOrbit;
+            private set => SetAndRaise(ShowPlaybackNoteOrbitProperty, ref showPlaybackNoteOrbit, value && !Preferences.Default.LowPerformanceMode);
         }
         public int PlayPosTick {
             get => playPosTick;
             private set => SetAndRaise(PlayPosTickProperty, ref playPosTick, value);
+        }
+        public bool ShowPhonemizerTags {
+            get => showPhonemizerTags;
+            private set => SetAndRaise(ShowPhonemizerTagsProperty, ref showPhonemizerTags, value);
+        }
+        public bool ShowPhonemePanel {
+            get => showPhonemePanel;
+            private set => SetAndRaise(ShowPhonemePanelProperty, ref showPhonemePanel, value);
+        }
+        public bool PitchEditMode {
+            get => pitchEditMode;
+            private set => SetAndRaise(PitchEditModeProperty, ref pitchEditMode, value);
+        }
+        public double PitchEditDim {
+            get => pitchEditDim;
+            private set {
+                if (SetAndRaise(PitchEditDimProperty, ref pitchEditDim, value)) {
+                    pitchEditDimBrush = new ImmutableSolidColorBrush(
+                        Color.FromArgb((byte)Math.Clamp(pitchEditDim * 2.55, 0, 255), 0, 0, 0));
+                }
+            }
         }
 
         private double tickWidth;
@@ -134,28 +171,36 @@ namespace OpenUtau.App.Controls {
         private bool showPitch = true;
         private bool showFinalPitch = true;
         private bool showVibrato = true;
-        private bool showPhonemizerTags = true;
         private bool showPlaybackNoteHighlight;
         private bool showPlaybackNoteBounce;
+        private bool showPlaybackNoteOrbit;
         private int playPosTick = int.MinValue;
-
         private UNote? activePlaybackNote;
         private UNote? fadingPlaybackNote;
         private float activeHighlight;
         private float fadingHighlight;
         private float activeBounceElapsed;
+        private float playbackOrbitElapsed;
         private DateTime highlightLastFrame = DateTime.UtcNow;
         private readonly DispatcherTimer highlightTimer;
         private readonly Dictionary<(Color from, Color to, byte amount), IBrush> highlightBrushes = new();
-        private bool playbackSeekPending = true;
-        private bool renderPassActive;
-        private bool invalidatePending;
+        private bool showPhonemizerTags = true;
+        private bool showPhonemePanel;
+        private bool pitchEditMode;
+        private double pitchEditDim = 59;
+
+        private IBrush pitchEditDimBrush = new ImmutableSolidColorBrush(Color.FromArgb(150, 0, 0, 0));
+        private Pen? pitchEditPen;
+        private Points points = new Points();
+
+        private HashSet<UNote> selectedNotes = new HashSet<UNote>();
+        private TrackColor? renderTrackColor;
+        private Geometry pointGeometry;
+
+        private bool showGhostNotes = true;
+        private List<UPart> partsOnOtherTracks = new List<UPart>();
 
         private const double HoverGlowDuration = 0.12;
-        private const float PlaybackHighlightFadeInPerSecond = 8.0f;
-        private const float PlaybackHighlightFadeOutPerSecond = 6.2f;
-        private const float PlaybackNoteBounceDuration = 0.25f;
-        private const double PlaybackNoteBounceHeight = 12.0;
         private UNote? hoverNote;
         private UNote? fadingHoverNote;
         private float hoverGlow;
@@ -165,22 +210,28 @@ namespace OpenUtau.App.Controls {
         private Point lastPointerPos;
         private readonly Dictionary<(Color color, byte alpha, int thickness), Pen> glowPens = new();
 
-        private PolylineGeometry polylineGeometry = new PolylineGeometry();
-        private Points points = new Points();
+        private int brushPreviewStart = -1;
+        private int brushPreviewEnd = -1;
+        private IBrush? preserveFill;
+        private IBrush? preservePreviewFill;
 
-        private HashSet<UNote> selectedNotes = new HashSet<UNote>();
-        private Geometry pointGeometry;
-
-        private bool showGhostNotes = true;
-        private List<UPart> partsOnOtherTracks = new List<UPart>();
+        /// <summary>Live range while the take-lock brush is dragging; -1 clears it.</summary>
+        public void SetBrushPreview(int startTick, int endTick) {
+            if (brushPreviewStart == startTick && brushPreviewEnd == endTick) {
+                return;
+            }
+            brushPreviewStart = startTick;
+            brushPreviewEnd = endTick;
+            InvalidateVisual();
+        }
 
         public NotesCanvas() {
             ClipToBounds = true;
             pointGeometry = new EllipseGeometry(new Rect(-2.5, -2.5, 5, 5));
-
             highlightTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / 30.0) };
             highlightTimer.Tick += (_, _) => UpdatePlaybackHighlight(false);
-            hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / 60.0) };
+            RofloficEffects.Changed += InvalidateVisual;
+            hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000.0 / 40.0) };
             hoverTimer.Tick += (_, _) => UpdateHoverGlow();
 
             MessageBus.Current.Listen<NotesRefreshEvent>()
@@ -199,7 +250,6 @@ namespace OpenUtau.App.Controls {
             MessageBus.Current.Listen<PartRefreshEvent>()
                 .Subscribe(_ => RefreshGhostNotes());
             this.WhenAnyValue(x => x.Part)
-                .OfType<UVoicePart>()
                 .Subscribe(_ => {
                     RefreshGhostNotes();
                     hoverNote = null;
@@ -211,7 +261,7 @@ namespace OpenUtau.App.Controls {
         }
 
         void RefreshGhostNotes() {
-            showGhostNotes = Convert.ToBoolean(Preferences.Default.ShowGhostNotes);
+            showGhostNotes = Convert.ToBoolean(Preferences.Default.ShowGhostNotes) && !Preferences.Default.LowPerformanceMode;
             if (Part == null || !showGhostNotes) {
                 return;
             }
@@ -224,7 +274,8 @@ namespace OpenUtau.App.Controls {
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
             base.OnPropertyChanged(change);
             if (change.Property == PlayPosTickProperty) {
-                if (!ShowPlaybackNoteHighlight && !ShowPlaybackNoteBounce) {
+                if (!ShowPlaybackNoteHighlight &&
+                    !ShowPlaybackNoteBounce && !ShowPlaybackNoteOrbit) {
                     return;
                 }
                 playbackSeekPending = true;
@@ -232,7 +283,8 @@ namespace OpenUtau.App.Controls {
                 return;
             }
             if (change.Property == ShowPlaybackNoteHighlightProperty ||
-                change.Property == ShowPlaybackNoteBounceProperty) {
+                change.Property == ShowPlaybackNoteBounceProperty ||
+                change.Property == ShowPlaybackNoteOrbitProperty) {
                 playbackSeekPending = true;
                 UpdatePlaybackHighlight(false);
                 InvalidateVisual();
@@ -267,7 +319,7 @@ namespace OpenUtau.App.Controls {
         }
 
         void UpdateHoveredNote() {
-            if (!Preferences.Default.NoteHoverGlow || Part == null) {
+            if (!Preferences.Default.NoteHoverGlow || Preferences.Default.LowPerformanceMode || Part == null) {
                 SetHoveredNote(null);
                 return;
             }
@@ -280,7 +332,7 @@ namespace OpenUtau.App.Controls {
         }
 
         void SetHoveredNote(UNote? note) {
-            if (!Preferences.Default.NoteHoverGlow) {
+            if (!Preferences.Default.NoteHoverGlow || Preferences.Default.LowPerformanceMode) {
                 note = null;
             }
             if (ReferenceEquals(note, hoverNote)) {
@@ -374,26 +426,30 @@ namespace OpenUtau.App.Controls {
             renderPassActive = true;
             try {
                 DrawBackgroundForHitTest(context);
+                DrawPreservedRanges(context);
                 double leftTick = TickOffset - 480;
                 double rightTick = TickOffset + Bounds.Width / TickWidth + 480;
                 bool hidePitch = viewModel.TickWidth <= ViewConstants.PianoRollTickWidthShowDetails * 0.5;
                 bool seek = playbackSeekPending;
                 playbackSeekPending = false;
                 UpdatePlaybackHighlight(seek);
+                PrepareNoteRenderState();
+                renderTrackColor = Preferences.Default.UseTrackColorInPianoRoll
+                    ? ThemeManager.GetTrackColor(viewModel.Project.tracks[Part.trackNo].TrackColor)
+                    : null;
 
                 if (showGhostNotes) {
-                foreach (UPart otherPart in partsOnOtherTracks) {
-                    if (otherPart is UVoicePart otherVoicePart) {
-                        var xOffset = otherVoicePart.position - Part.position;
-                        // Skip whole parts out of view rather than each of their notes.
-                        if (xOffset + otherVoicePart.Duration <= leftTick || rightTick <= xOffset) {
-                            continue;
-                        }
-                        var brush = ThemeManager.NeutralAccentBrushSemi;
-                        if (otherVoicePart.trackNo >= 0) {
-                            var track = DocManager.Inst.Project.tracks[otherVoicePart.trackNo];
-                            brush = ThemeManager.GetTrackColor(track.TrackColor).AccentColorLightSemi;
-                        }
+                    foreach (UPart otherPart in partsOnOtherTracks) {
+                        if (otherPart is UVoicePart otherVoicePart) {
+                            var xOffset = otherVoicePart.position - Part.position;
+                            if (xOffset + otherVoicePart.Duration <= leftTick || rightTick <= xOffset) {
+                                continue;
+                            }
+                            var brush = ThemeManager.NeutralAccentBrushSemi;
+                            if (otherVoicePart.trackNo >= 0) {
+                                var track = DocManager.Inst.Project.tracks[otherVoicePart.trackNo];
+                                brush = ThemeManager.GetTrackColor(track.TrackColor).AccentColorLightSemi;
+                            }
 
                             foreach (var note in otherVoicePart.notes) {
                                 if (note.LeftBound + xOffset >= rightTick || note.RightBound + xOffset <= leftTick) {
@@ -405,23 +461,28 @@ namespace OpenUtau.App.Controls {
                     }
                 }
 
+                visibleNotes.Clear();
                 RenderOutsideOpenPart(viewModel, context);
-                RenderOtherPartsOnTrack(viewModel, context, leftTick, rightTick);
+                RenderOtherPartsOnTrack(viewModel, context, leftTick, rightTick, hidePitch);
                 foreach (var note in Part.notes) {
                     if (note.LeftBound >= rightTick || note.RightBound <= leftTick) {
                         continue;
                     }
+                    visibleNotes.Add(note);
+                }
+                foreach (var note in visibleNotes) {
                     RenderNoteBody(note, Part, viewModel, context);
                 }
-                if (ShowFinalPitch && !hidePitch) {
-                    RenderFinalPitch(leftTick, rightTick, viewModel, context);
+                if (ShowPhonemePanel && viewModel.ShowPhonemePanelButton) {
+                    RenderPhonemePanels(viewModel, context);
                 }
-                foreach (var note in Part.notes) {
-                    if (note.LeftBound >= rightTick || note.RightBound <= leftTick) {
-                        continue;
-                    }
+                RenderDiffSingerPhraseBoundaries(leftTick, rightTick, viewModel, context);
+                if (ShowFinalPitch && !hidePitch) {
+                    RenderFinalPitch(Part, leftTick, rightTick, viewModel, context);
+                }
+                foreach (var note in visibleNotes) {
                     if (ShowPitch && !hidePitch) {
-                        RenderPitchBend(note, viewModel, context);
+                        RenderPitchBend(note, Part, viewModel, context);
                     }
                     if ((ShowPitch || ShowVibrato) && !hidePitch) {
                         RenderVibrato(note, viewModel, context);
@@ -431,8 +492,32 @@ namespace OpenUtau.App.Controls {
                         RenderVibratoControl(note, viewModel, context);
                     }
                 }
+                if (PitchEditMode) {
+                    UpdatePitchEditVisuals();
+                    context.FillRectangle(pitchEditDimBrush, Bounds.WithX(0).WithY(0));
+                    RenderFinalPitch(Part, leftTick, rightTick, viewModel, context, bright: true);
+                }
             } finally {
                 renderPassActive = false;
+            }
+        }
+
+        private void UpdatePitchEditVisuals() {
+            const double blend = 0.6;
+            var source = ThemeManager.FinalPitchPen?.Brush as ISolidColorBrush;
+            if (source == null && ThemeManager.AccentBrush3 is ISolidColorBrush accent) {
+                source = accent;
+            }
+            if (source != null) {
+                var c = source.Color;
+                var bright = Color.FromRgb(
+                    (byte)(c.R + (255 - c.R) * blend),
+                    (byte)(c.G + (255 - c.G) * blend),
+                    (byte)(c.B + (255 - c.B) * blend));
+                var brush = new ImmutableSolidColorBrush(bright);
+                pitchEditPen = new Pen(brush, 2.5);
+            } else {
+                pitchEditPen = new Pen(Brushes.White, 2.5);
             }
         }
 
@@ -440,103 +525,115 @@ namespace OpenUtau.App.Controls {
             context.DrawRectangle(Brushes.Transparent, null, Bounds.WithX(0).WithY(0));
         }
 
-        private void UpdatePlaybackHighlight(bool seek) {
-            var now = DateTime.UtcNow;
-            float dt = (float)Math.Clamp((now - highlightLastFrame).TotalSeconds, 0, 0.1);
-            highlightLastFrame = now;
-            var target = ((!ShowPlaybackNoteHighlight && !ShowPlaybackNoteBounce) || !PlaybackManager.Inst.PlayingMaster)
-                ? null
-                : seek || activePlaybackNote == null ? FindPlaybackNote() : activePlaybackNote;
-            bool changed = false;
-            if (target != activePlaybackNote) {
-                if (activePlaybackNote != null && activeHighlight > 0.001f) {
-                    fadingPlaybackNote = activePlaybackNote;
-                    fadingHighlight = activeHighlight;
+        /// <summary>
+        /// The ranges the take lock will keep. Drawn under the notes so it reads as
+        /// a region of the timeline rather than a note attribute.
+        /// </summary>
+        private void DrawPreservedRanges(DrawingContext context) {
+            var ranges = Part?.preservedRanges;
+            bool hasRanges = ranges != null && ranges.Count > 0;
+            bool hasPreview = brushPreviewStart >= 0 && brushPreviewEnd > brushPreviewStart;
+            if (!hasRanges && !hasPreview) {
+                return;
+            }
+            preserveFill ??= new SolidColorBrush(Color.FromArgb(38, 96, 200, 128));
+            preservePreviewFill ??= new SolidColorBrush(Color.FromArgb(72, 120, 220, 150));
+            if (hasRanges) {
+                foreach (var range in ranges!) {
+                    DrawTickRange(context, range.start, range.end, preserveFill, null);
                 }
-                activePlaybackNote = target;
-                activeHighlight = 0;
-                activeBounceElapsed = 0;
-                changed = true;
             }
-            float newActive = MoveTowards(activeHighlight, !ShowPlaybackNoteHighlight || activePlaybackNote == null ? 0 : 1,
-                PlaybackHighlightFadeInPerSecond * dt);
-            if (newActive != activeHighlight) {
-                activeHighlight = newActive;
-                changed = true;
+            if (hasPreview) {
+                DrawTickRange(context, brushPreviewStart, brushPreviewEnd, preservePreviewFill,
+                    new Pen(preservePreviewFill, 1));
             }
-            float newFading = MoveTowards(fadingHighlight, 0,
-                PlaybackHighlightFadeOutPerSecond * dt);
-            if (newFading != fadingHighlight) {
-                fadingHighlight = newFading;
-                changed = true;
+        }
+
+        private void DrawTickRange(DrawingContext context, int start, int end, IBrush fill, Pen? pen) {
+            double x0 = (start - TickOffset) * TickWidth;
+            double x1 = (end - TickOffset) * TickWidth;
+            if (x1 <= 0 || x0 >= Bounds.Width) {
+                return;
             }
-            if (fadingHighlight <= 0.001f) {
-                fadingPlaybackNote = null;
-                fadingHighlight = 0;
+            x0 = Math.Max(0, x0);
+            x1 = Math.Min(Bounds.Width, x1);
+            if (x1 <= x0) {
+                return;
             }
-            bool bouncing = ShowPlaybackNoteBounce && activePlaybackNote != null &&
-                activeBounceElapsed < PlaybackNoteBounceDuration;
-            if (bouncing) {
-                activeBounceElapsed += dt;
-                changed = true;
+            context.DrawRectangle(fill, pen, new Rect(x0, 0, x1 - x0, Bounds.Height));
+        }
+
+        private void RenderPhonemePanels(NotesViewModel viewModel, DrawingContext context) {
+            if (Part == null) {
+                return;
             }
-            bool needed = activeHighlight > 0.001f || fadingHighlight > 0.001f || bouncing;
-            if (needed) {
-                if (!highlightTimer.IsEnabled) {
-                    highlightTimer.Start();
+            string langCode = PhonemeUIRender.getLangCode(Part);
+            var phonemesByParent = PhonemePanelLayout.GetPhonemesByParent(Part);
+            foreach (var note in visibleNotes) {
+                var size = viewModel.TickToneToSize(note.duration, 1);
+                var layout = PhonemePanelLayout.Build(note, langCode, size.Width, phonemesByParent);
+                if (layout == null) {
+                    continue;
                 }
-            } else if (highlightTimer.IsEnabled) {
-                highlightTimer.Stop();
-            }
-            if (changed) {
-                if (renderPassActive) {
-                    if (!invalidatePending) {
-                        invalidatePending = true;
-                        Dispatcher.UIThread.Post(() => {
-                            invalidatePending = false;
-                            InvalidateVisual();
-                        }, DispatcherPriority.Background);
+                var bounds = PhonemePanelLayout.GetPanelBounds(viewModel, note, layout);
+                foreach (var token in layout.tokens) {
+                    using (var state = context.PushTransform(Matrix.CreateTranslation(bounds.X + token.x, bounds.Y))) {
+                        token.layout.Draw(context, new Point());
                     }
-                } else {
-                    InvalidateVisual();
                 }
             }
         }
 
-        private UNote? FindPlaybackNote() {
-            var viewModel = ((PianoRollViewModel?)DataContext)?.NotesViewModel;
-            return viewModel?.FindVoiceNoteAtTick(PlayPosTick);
-        }
+        private readonly HashSet<UNote> renderErroredParents = new();
+        private readonly HashSet<UNote> renderPhonemeParents = new();
+        private Pen? renderHighlightPen;
+        private IBrush? renderHighlightPenBrush;
+        private double renderHighlightPenThickness;
+        private readonly List<UNote> visibleNotes = new();
+        private CustomSingerTheme.SingerThemeYaml? renderSingerTheme;
+        private bool renderHoverGlow;
+        private bool renderUseUiFont;
 
-        private Vector GetPlaybackBounceOffset(UNote note) {
-            if (!ShowPlaybackNoteBounce || note != activePlaybackNote || !PlaybackManager.Inst.PlayingMaster) {
-                return default;
+        private void PrepareNoteRenderState() {
+            renderErroredParents.Clear();
+            renderPhonemeParents.Clear();
+            var phonemes = Part?.phonemes;
+            if (phonemes != null) {
+                foreach (var phoneme in phonemes) {
+                    if (phoneme.Parent == null) {
+                        continue;
+                    }
+                    renderPhonemeParents.Add(phoneme.Parent);
+                    if (phoneme.Error) {
+                        renderErroredParents.Add(phoneme.Parent);
+                    }
+                }
             }
-            double progress = Math.Clamp(activeBounceElapsed / PlaybackNoteBounceDuration, 0, 1);
-            double height = Math.Min(PlaybackNoteBounceHeight, TrackHeight * 0.4);
-            return new Vector(0, -Math.Sin(progress * Math.PI) * height);
-        }
-
-        private IBrush BlendBrush(IBrush from, IBrush to, float amount) {
-            if (amount <= 0.001f || from is not ISolidColorBrush fromSolid || to is not ISolidColorBrush toSolid) return from;
-            byte quantizedAmount = (byte)Math.Clamp((int)Math.Round(amount * 255), 0, 255);
-            var key = (fromSolid.Color, toSolid.Color, quantizedAmount);
-            if (!highlightBrushes.TryGetValue(key, out var brush)) {
-                float t = quantizedAmount / 255f;
-                var a = fromSolid.Color;
-                var b = toSolid.Color;
-                brush = new SolidColorBrush(Color.FromArgb(
-                    (byte)(a.A + (b.A - a.A) * t),
-                    (byte)(a.R + (b.R - a.R) * t),
-                    (byte)(a.G + (b.G - a.G) * t),
-                    (byte)(a.B + (b.B - a.B) * t)));
-                highlightBrushes[key] = brush;
+            var highlightBrush = ThemeManager.AccentBrush2;
+            double thickness = Preferences.Default.NoteHighlightThickness;
+            if (renderHighlightPen == null ||
+                !ReferenceEquals(renderHighlightPenBrush, highlightBrush) ||
+                renderHighlightPenThickness != thickness) {
+                renderHighlightPen = new Pen(highlightBrush, thickness);
+                renderHighlightPenBrush = highlightBrush;
+                renderHighlightPenThickness = thickness;
             }
-            return brush;
+            renderHoverGlow = Preferences.Default.NoteHoverGlow && !Preferences.Default.LowPerformanceMode;
+            renderUseUiFont = Preferences.Default.UseUiFontForNotes;
+            renderSingerTheme = null;
+            if (Preferences.Default.UseCustomSingerTheme && Part != null) {
+                var project = ((PianoRollViewModel?)DataContext)?.NotesViewModel?.Project;
+                if (project != null && Part.trackNo >= 0 && Part.trackNo < project.tracks.Count) {
+                    var singer = project.tracks[Part.trackNo].Singer?.Name ?? string.Empty;
+                    renderSingerTheme = CustomSingerTheme.GetThemeForSinger(singer);
+                }
+            }
         }
 
-        private static float MoveTowards(float value, float target, float delta) =>
-            Math.Abs(target - value) <= delta ? target : value + Math.Sign(target - value) * delta;
+        private sealed class NullDisposable : IDisposable {
+            public static readonly NullDisposable Instance = new NullDisposable();
+            public void Dispose() { }
+        }
 
         // Shades where the open part isn't, darker on a dark theme to show as much.
         static readonly IBrush OutsideOpenPartLight = new SolidColorBrush(Avalonia.Media.Colors.Black, 0.12);
@@ -561,7 +658,7 @@ namespace OpenUtau.App.Controls {
         /// Draws the notes of the other voice parts on the open part's track, as notes of the open part
         /// look but see-through, under the open part's notes.
         /// </summary>
-        private void RenderOtherPartsOnTrack(NotesViewModel viewModel, DrawingContext context, double leftTick, double rightTick) {
+        private void RenderOtherPartsOnTrack(NotesViewModel viewModel, DrawingContext context, double leftTick, double rightTick, bool hidePitch) {
             using var opacity = context.PushOpacity(OtherPartOpacity);
             foreach (var other in viewModel.OtherPartsOnTrack) {
                 // Ticks of the other part, relative to the open part as the view's ticks are.
@@ -576,52 +673,100 @@ namespace OpenUtau.App.Controls {
                     }
                     RenderNoteBody(note, other, viewModel, context);
                 }
+                if (ShowFinalPitch && !hidePitch) {
+                    RenderFinalPitch(other, leftTick - offset, rightTick - offset, viewModel, context);
+                }
+                if (ShowPitch && !hidePitch) {
+                    foreach (var note in other.notes) {
+                        if (note.LeftBound + offset >= rightTick || note.RightBound + offset <= leftTick) {
+                            continue;
+                        }
+                        RenderPitchBend(note, other, viewModel, context);
+                    }
+                }
             }
         }
 
         private void RenderNoteBody(UNote note, UVoicePart part, NotesViewModel viewModel, DrawingContext context) {
             Point leftTop = viewModel.TickToneToPoint(note.position, note.AdjustedTone);
             leftTop = leftTop.WithX(leftTop.X + 1).WithY(Math.Round(leftTop.Y + 1));
+            Vector playbackOffset = GetPlaybackAnimationOffset(note);
+            leftTop += playbackOffset;
             Size size = viewModel.TickToneToSize(note.duration, 1);
             size = size.WithWidth(size.Width - 1).WithHeight(Math.Floor(size.Height - 2));
-            leftTop += GetPlaybackBounceOffset(note);
             Point rightBottom = new Point(leftTop.X + size.Width, leftTop.Y + size.Height);
-            bool hasError = note.Error;
 
-            // Check for Phoneme Errors (mimicking PhonemeCanvas behavior)
-            if (!hasError && part.phonemes != null) {
+            bool hasError = note.Error;
+            if (part == Part) {
+                hasError = hasError ||
+                    renderErroredParents.Contains(note) ||
+                    (!note.lyric.StartsWith("+") && !note.lyric.StartsWith("-") &&
+                     !renderPhonemeParents.Contains(note));
+            } else if (!hasError && part.phonemes != null) {
                 int phonemeCount = 0;
                 foreach (var p in part.phonemes) {
                     if (p.Parent == note) {
                         phonemeCount++;
-                        // If any attached phoneme has an error, the whole note is flagged
                         if (p.Error) {
                             hasError = true;
                             break;
                         }
                     }
                 }
-                // Edge Case: If the note is not a continuation/rest but generated 0 phonemes, 
-                // it means the phonemizer completely failed to process the lyric.
                 if (!hasError && phonemeCount == 0 && !note.lyric.StartsWith("+") && !note.lyric.StartsWith("-")) {
                     hasError = true;
                 }
             }
-            // apply the transparent/greyed-out brush if an error was found
+
+            Matrix rotationMatrix = GetPlaybackRotation(note, new Point(
+                leftTop.X + size.Width / 2, leftTop.Y + size.Height / 2));
+            using IDisposable rotation = rotationMatrix == Matrix.Identity
+                ? (IDisposable)NullDisposable.Instance
+                : context.PushTransform(rotationMatrix);
             var brush = selectedNotes.Contains(note)
                 ? (hasError ? ThemeManager.AccentBrush3Semi : ThemeManager.AccentBrush2)
                 : (hasError ? ThemeManager.NeutralAccentBrushSemi : ThemeManager.AccentBrush1);
+            var trackColor = renderTrackColor;
+            if (RofloficEffects.RainbowEnabled) {
+                brush = RofloficEffects.Gradient(note.position * 0.002, 230);
+            }
+            var theme = renderSingerTheme;
+            if (theme != null) {
+                bool selected = selectedNotes.Contains(note);
+                if (selected ? theme.HasTrackAccentColorLight : theme.HasTrackAccentColor) {
+                    brush = theme.GetBrush(selected ? theme.TrackAccentColorLight : theme.TrackAccentColor);
+                }
+            }
+            if (trackColor != null) {
+                brush = selectedNotes.Contains(note)
+                    ? trackColor.AccentColorDark
+                    : hasError ? trackColor.AccentColorLightSemi : trackColor.AccentColor;
+            }
             if (!selectedNotes.Contains(note)) {
                 float highlight = ShowPlaybackNoteHighlight
                     ? (note == activePlaybackNote ? activeHighlight : note == fadingPlaybackNote ? fadingHighlight : 0)
                     : 0;
-                if (highlight > 0.001f) {
-                    brush = BlendBrush(brush, hasError ? ThemeManager.AccentBrush3Semi : ThemeManager.AccentBrush2, highlight);
-                }
+                var highlightBrush = hasError
+                    ? ThemeManager.AccentBrush3Semi
+                    : trackColor?.AccentColorDark ?? ThemeManager.AccentBrush2;
+                brush = BlendBrush(brush, highlightBrush, highlight);
             }
-            context.DrawRectangle(brush, null, new Rect(leftTop, rightBottom), 2, 2);
-            if (Preferences.Default.NoteHoverGlow) {
+            if (RofloficEffects.RainbowEnabled) {
+                brush = RofloficEffects.Gradient(note.position * 0.002, 230);
+            }
+            brush = ApplyNoteOpacity(brush);
+            double radius = GetNoteCornerRadius(size);
+            context.DrawRectangle(brush, null, new Rect(leftTop, rightBottom), radius, radius);
+            if (!selectedNotes.Contains(note)) {
+                context.DrawRectangle(null, renderHighlightPen, new Rect(leftTop, rightBottom), radius, radius);
+            }
+            if (renderHoverGlow) {
                 DrawHoverGlow(context, leftTop, size, 2, brush, GetHoverGlow(note));
+            }
+            // At dense zoom levels there is no room for labels or badges. Avoid
+            // text layout and phonemizer metadata work for these tiny notes.
+            if (size.Width < 8 || size.Height < 8) {
+                return;
             }
             if (TrackHeight < 10 || note.lyric.Length == 0) {
                 return;
@@ -664,7 +809,7 @@ namespace OpenUtau.App.Controls {
                         context.DrawEllipse(Brushes.White, null, center, dotRadius, dotRadius);
                         
                     } else {
-                        var factory = OpenUtau.Api.PhonemizerFactory.Get(currentPh) ?? OpenUtau.Api.PhonemizerFactory.GetAll().FirstOrDefault(f => f.name == currentPh || (currentPh.Length > 0 && f.name.EndsWith(currentPh)));
+                        var factory = GetPhonemizerFactoryCached(currentPh);
                         string displayLang = factory?.language ?? "";
                         if (string.IsNullOrEmpty(displayLang) && !string.IsNullOrEmpty(factory?.tag)) {
                             displayLang = factory.tag.Split(' ')[0]; 
@@ -678,7 +823,7 @@ namespace OpenUtau.App.Controls {
                         }
                         if (!string.IsNullOrEmpty(displayLang)) {
                             var langLayout = TextLayoutCache.Get(displayLang, Avalonia.Media.Brushes.White, 10,
-                                useUiFont: Preferences.Default.UseUiFontForNotes);
+                                useUiFont: renderUseUiFont);
                             double paddingX = 3;
                             double paddingY = 1.5;
                             Avalonia.Rect badgeRect = new Avalonia.Rect(
@@ -697,20 +842,30 @@ namespace OpenUtau.App.Controls {
                 }
             }
             string displayLyric = note.lyric;
+            if (ShowPhonemePanel && viewModel.ShowPhonemePanelButton) {
+                int bracketIndex = displayLyric.IndexOf('[');
+                if (bracketIndex >= 0) {
+                    displayLyric = displayLyric.Substring(0, bracketIndex).TrimEnd();
+                }
+            }
+            if (displayLyric.Length == 0) {
+                return;
+            }
             int txtsize = 12;
             var textLayout = TextLayoutCache.Get(displayLyric, Brushes.White, txtsize,
-                useUiFont: Preferences.Default.UseUiFontForNotes);
+                useUiFont: renderUseUiFont);
             if (txtsize > size.Height) {
                 return;
             }
             if (textLayout.Height + 5 < size.Height) {
                 txtsize = (int)(12 * (size.Height / textLayout.Height));
                 textLayout = TextLayoutCache.Get(displayLyric, Brushes.White, txtsize,
-                    useUiFont: Preferences.Default.UseUiFontForNotes);            }
+                    useUiFont: renderUseUiFont);
+            }
             if (textLayout.Width + 5 > size.Width) {
                 displayLyric = displayLyric[0] + "..";
                 textLayout = TextLayoutCache.Get(displayLyric, Brushes.White, txtsize,
-                    useUiFont: Preferences.Default.UseUiFontForNotes);
+                    useUiFont: renderUseUiFont);
                 if (textLayout.Width + 5 > size.Width) {
                     return;
                 }
@@ -735,20 +890,305 @@ namespace OpenUtau.App.Controls {
 
             Point rightBottom = new Point(leftTop.X + size.Width, leftTop.Y + size.Height);
 
-            context.DrawRectangle(brush, null, new Rect(leftTop, rightBottom), 2, 2);
+            double radius = GetNoteCornerRadius(size);
+            context.DrawRectangle(brush, null, new Rect(leftTop, rightBottom), radius, radius);
         }
 
-        private void RenderPitchBend(UNote note, NotesViewModel viewModel, DrawingContext context) {
+        private static double GetNoteCornerRadius(Size size) {
+            double maxRadius = Math.Max(0, Math.Min(size.Width, size.Height) / 2);
+            return Math.Clamp(Preferences.Default.NoteCornerRadius, 0, Math.Min(10, maxRadius));
+        }
+
+        private readonly Dictionary<(Color color, byte alpha), IBrush> opacityBrushCache = new();
+
+        private IBrush ApplyNoteOpacity(IBrush brush) {
+            if (brush is ISolidColorBrush solidBrush) {
+                byte alpha = (byte)Math.Clamp(
+                    (int)Math.Round(solidBrush.Color.A * solidBrush.Opacity * Preferences.Default.NoteOpacity), 0, 255);
+                var key = (solidBrush.Color, alpha);
+                if (!opacityBrushCache.TryGetValue(key, out var cached)) {
+                    cached = new ImmutableSolidColorBrush(Color.FromArgb(
+                        alpha, solidBrush.Color.R, solidBrush.Color.G, solidBrush.Color.B));
+                    if (opacityBrushCache.Count > 4096) {
+                        opacityBrushCache.Clear();
+                    }
+                    opacityBrushCache[key] = cached;
+                }
+                return cached;
+            }
+            return brush;
+        }
+
+        private bool playbackSeekPending = true;
+        private bool renderPassActive;
+        private bool invalidatePending;
+
+        public void StepPlaybackAnimation() {
+            UpdatePlaybackHighlight(false);
+        }
+
+        private void UpdatePlaybackHighlight(bool seek) {
+            var now = PlaybackClock.Now;
+            float dt = (float)Math.Clamp((now - highlightLastFrame).TotalSeconds, 0, 0.1);
+            highlightLastFrame = now;
+            bool anyEffect = ShowPlaybackNoteHighlight || ShowPlaybackNoteBounce || ShowPlaybackNoteOrbit;
+            var target = (!anyEffect || !PlaybackClock.IsActive)
+                ? null
+                : seek || activePlaybackNote == null ? FindPlaybackNote() : activePlaybackNote;
+            bool changed = false;
+            if (target != activePlaybackNote) {
+                if (activePlaybackNote != null && activeHighlight > 0.001f) {
+                    fadingPlaybackNote = activePlaybackNote;
+                    fadingHighlight = activeHighlight;
+                }
+                activePlaybackNote = target;
+                activeHighlight = 0;
+                activeBounceElapsed = 0;
+                changed = true;
+            }
+            float newActive = MoveTowards(activeHighlight, !ShowPlaybackNoteHighlight || activePlaybackNote == null ? 0 : 1,
+                (float)Math.Clamp(Preferences.Default.PlaybackHighlightFadeInPerSecond, 0.1, 30.0) * dt);
+            if (newActive != activeHighlight) {
+                activeHighlight = newActive;
+                changed = true;
+            }
+            float newFading = MoveTowards(fadingHighlight, 0,
+                (float)Math.Clamp(Preferences.Default.PlaybackHighlightFadeOutPerSecond, 0.1, 30.0) * dt);
+            if (newFading != fadingHighlight) {
+                fadingHighlight = newFading;
+                changed = true;
+            }
+            if (fadingHighlight <= 0.001f) {
+                fadingPlaybackNote = null;
+                fadingHighlight = 0;
+            }
+            bool bouncing = ShowPlaybackNoteBounce && activePlaybackNote != null &&
+                activeBounceElapsed < Math.Clamp(Preferences.Default.PlaybackNoteBounceDuration, 0.05, 2.0);
+            if (bouncing) {
+                activeBounceElapsed += dt;
+                changed = true;
+            }
+            if (ShowPlaybackNoteOrbit && PlaybackClock.IsActive) {
+                playbackOrbitElapsed += dt * GetPlaybackOrbitTempoScale();
+                changed = true;
+            }
+            bool orbiting = ShowPlaybackNoteOrbit && PlaybackClock.IsActive;
+            bool needed = activeHighlight > 0.001f || fadingHighlight > 0.001f || bouncing || orbiting;
+            if (needed || (anyEffect && PlaybackClock.IsActive)) {
+                if (!highlightTimer.IsEnabled) {
+                    highlightTimer.Start();
+                }
+            } else if (highlightTimer.IsEnabled) {
+                highlightTimer.Stop();
+            }
+            if (changed) {
+                if (renderPassActive) {
+                    if (!invalidatePending) {
+                        invalidatePending = true;
+                        Dispatcher.UIThread.Post(() => {
+                            invalidatePending = false;
+                            InvalidateVisual();
+                        }, DispatcherPriority.Background);
+                    }
+                } else {
+                    InvalidateVisual();
+                }
+            }
+        }
+
+        private Vector GetPlaybackAnimationOffset(UNote note) {
+            if (!PlaybackClock.IsActive ||
+                (!ShowPlaybackNoteOrbit && (!ShowPlaybackNoteBounce || note != activePlaybackNote))) {
+                return default;
+            }
+            double x = 0;
+            double y = 0;
+            if (ShowPlaybackNoteBounce && note == activePlaybackNote) {
+                double duration = Math.Clamp(Preferences.Default.PlaybackNoteBounceDuration, 0.05, 2.0);
+                double progress = Math.Clamp(activeBounceElapsed / duration, 0, 1);
+                double height = Math.Min(Math.Clamp(Preferences.Default.PlaybackNoteBounceHeight, 1, 40), TrackHeight * 0.4);
+                y -= Math.Sin(progress * Math.PI) * height;
+            }
+            if (ShowPlaybackNoteOrbit) {
+                var orbit = RofloficEffects.OrbitOffset(note.position, playbackOrbitElapsed, TrackHeight, true);
+                x += orbit.X;
+                y += orbit.Y;
+            }
+            return new Vector(x, y);
+        }
+
+        private float GetPlaybackOrbitTempoScale() {
+            var viewModel = ((PianoRollViewModel?)DataContext)?.NotesViewModel;
+            if (viewModel == null || viewModel.Project.timeAxis == null) {
+                return 1f;
+            }
+            double bpm;
+            try {
+                bpm = viewModel.Project.timeAxis.GetBpmAtTick(PlayPosTick);
+            } catch {
+                bpm = 120.0;
+            }
+            if (!double.IsFinite(bpm) || bpm <= 0) {
+                bpm = 120.0;
+            }
+            // Keep the default 120 BPM speed, with a deliberately gentle
+            // response and a cap so very fast tempo sections stay readable.
+            return (float)Math.Clamp(Math.Sqrt(bpm / 120.0), 0.75, 1.5);
+        }
+
+        private Matrix GetPlaybackRotation(UNote note, Point center) {
+            if (!ShowPlaybackNoteOrbit || !PlaybackClock.IsActive) {
+                return Matrix.Identity;
+            }
+            return RofloficEffects.OrbitRotation(note.position, playbackOrbitElapsed, center, true);
+        }
+
+        private UNote? FindPlaybackNote() {
+            var viewModel = ((PianoRollViewModel?)DataContext)?.NotesViewModel;
+            return viewModel?.FindVoiceNoteAtTick(PlayPosTick);
+        }
+
+        private IBrush BlendBrush(IBrush from, IBrush to, float amount) {
+            if (amount <= 0.001f || from is not ISolidColorBrush fromSolid || to is not ISolidColorBrush toSolid) return from;
+            byte quantizedAmount = (byte)Math.Clamp((int)Math.Round(amount * 255), 0, 255);
+            var key = (fromSolid.Color, toSolid.Color, quantizedAmount);
+            if (!highlightBrushes.TryGetValue(key, out var brush)) {
+                float t = quantizedAmount / 255f;
+                var a = fromSolid.Color;
+                var b = toSolid.Color;
+                brush = new SolidColorBrush(Color.FromArgb(
+                    (byte)(a.A + (b.A - a.A) * t),
+                    (byte)(a.R + (b.R - a.R) * t),
+                    (byte)(a.G + (b.G - a.G) * t),
+                    (byte)(a.B + (b.B - a.B) * t)));
+                highlightBrushes[key] = brush;
+            }
+            return brush;
+        }
+
+        private static float MoveTowards(float value, float target, float delta) =>
+            Math.Abs(target - value) <= delta ? target : value + Math.Sign(target - value) * delta;
+
+
+
+        private static readonly IDashStyle PhraseBoundaryDashStyle = new ImmutableDashStyle(new double[] { 4, 2, 1, 2 }, 0);
+        private static readonly IBrush PhraseOverlapBrush = new ImmutableSolidColorBrush(Color.FromRgb(0xFF, 0x8C, 0x00));
+
+        private void RenderDiffSingerPhraseBoundaries(double viewLeftTick, double viewRightTick, NotesViewModel viewModel, DrawingContext context) {
+            if (!Preferences.Default.DiffSingerShowRenderPhraseBoundaries) {
+                return;
+            }
+            if (!TryGetDiffSingerRenderer(viewModel, out var renderer)) {
+                return;
+            }
+            var accent = ThemeManager.AccentBrush3;
+            var boundaryPen = new Pen(accent, 1) { DashStyle = PhraseBoundaryDashStyle };
+            var railPen = new Pen(accent, 2);
+            var overlapRailPen = new Pen(PhraseOverlapBrush, 2);
+            RenderPhrase[] phrases;
+            lock (Part!) {
+                phrases = Part!.renderPhrases.ToArray();
+            }
+            var visible = new List<(double startTick, double endTick)>(phrases.Length);
+            foreach (var phrase in phrases) {
+                var (startTick, endTick) = GetRenderedPhraseTickBounds(phrase, renderer);
+                if (startTick >= viewRightTick || endTick <= viewLeftTick) {
+                    continue;
+                }
+                visible.Add((startTick, endTick));
+            }
+            foreach (var (startTick, endTick) in visible) {
+                DrawPhraseBoundaryLine(context, boundaryPen, viewModel.TickToneToPoint(startTick, 0).X);
+                DrawPhraseBoundaryLine(context, boundaryPen, viewModel.TickToneToPoint(endTick, 0).X);
+            }
+            var events = new List<(double tick, int delta)>(visible.Count * 2);
+            foreach (var (startTick, endTick) in visible) {
+                events.Add((startTick, +1));
+                events.Add((endTick, -1));
+            }
+            events.Sort((a, b) => a.tick.CompareTo(b.tick));
+            int coverage = 0;
+            double? segStart = null;
+            int i = 0;
+            while (i < events.Count) {
+                double tick = events[i].tick;
+                if (segStart.HasValue && coverage > 0 && tick > segStart.Value) {
+                    double startX = Math.Clamp(viewModel.TickToneToPoint(segStart.Value, 0).X, 0, Bounds.Width);
+                    double endX = Math.Clamp(viewModel.TickToneToPoint(tick, 0).X, 0, Bounds.Width);
+                    if (endX > startX) {
+                        var pen = coverage >= 2 ? overlapRailPen : railPen;
+                        context.DrawLine(pen, new Point(startX, 3.5), new Point(endX, 3.5));
+                    }
+                }
+                while (i < events.Count && events[i].tick == tick) {
+                    coverage += events[i].delta;
+                    i++;
+                }
+                segStart = tick;
+            }
+        }
+
+        private static readonly Dictionary<string, OpenUtau.Api.PhonemizerFactory?> phonemizerFactoryCache = new();
+
+        private static OpenUtau.Api.PhonemizerFactory? GetPhonemizerFactoryCached(string name) {
+            if (!phonemizerFactoryCache.TryGetValue(name, out var factory)) {
+                factory = OpenUtau.Api.PhonemizerFactory.Get(name)
+                    ?? OpenUtau.Api.PhonemizerFactory.GetAll().FirstOrDefault(
+                        f => f.name == name || (name.Length > 0 && f.name.EndsWith(name)));
+                phonemizerFactoryCache[name] = factory;
+            }
+            return factory;
+        }
+
+        private void DrawPhraseBoundaryLine(DrawingContext context, IPen pen, double x) {
+            if (Bounds.Width < 1 || x < 0 || x > Bounds.Width) {
+                return;
+            }
+            double crispX = Math.Clamp(Math.Round(x) + 0.5, 0.5, Bounds.Width - 0.5);
+            context.DrawLine(pen, new Point(crispX, 0), new Point(crispX, Bounds.Height));
+        }
+
+        private bool TryGetDiffSingerRenderer(NotesViewModel viewModel, out IRenderer? renderer) {
+            renderer = null;
+            if (Part == null || viewModel.Project == null || Part.trackNo < 0 || Part.trackNo >= viewModel.Project.tracks.Count) {
+                return false;
+            }
+            var settings = viewModel.Project.tracks[Part.trackNo].RendererSettings;
+            renderer = settings?.Renderer;
+            return string.Equals(renderer?.ToString(), Renderers.DIFFSINGER, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(settings?.renderer, Renderers.DIFFSINGER, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private (double startTick, double endTick) GetRenderedPhraseTickBounds(RenderPhrase phrase, IRenderer? renderer) {
+            if (Part == null) {
+                return (0, 0);
+            }
+            try {
+                var layout = renderer?.Layout(phrase);
+                if (layout != null) {
+                    double startMs = layout.positionMs - layout.leadingMs;
+                    double endMs = startMs + layout.estimatedLengthMs;
+                    return (
+                        phrase.timeAxis.MsPosToTickPos(startMs) - Part.position,
+                        phrase.timeAxis.MsPosToTickPos(endMs) - Part.position);
+                }
+            } catch {
+                // Rendering invalid singers should not break piano roll painting.
+            }
+            return (phrase.position - phrase.leading - Part.position, phrase.end - Part.position);
+        }
+
+        private void RenderPitchBend(UNote note, UVoicePart part, NotesViewModel viewModel, DrawingContext context) {
             var pitchExp = note.pitch;
             var pts = pitchExp.data;
-            if (pts.Count < 2 || viewModel.Part == null) return;
+            if (pts.Count < 2) return;
 
             var project = viewModel.Project;
-            double p0Tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pts[0].X) - viewModel.Part.position;
+            double p0Tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pts[0].X) - part.position;
             double p0Tone = note.AdjustedTone + pts[0].Y / 10.0;
             Point p0 = viewModel.TickToneToPoint(p0Tick, p0Tone - 0.5);
             Point p_1 = p0;
-            var points = new Points();          
+            points.Clear();
             points.Add(p0);
 
             var brush = note.pitch.snapFirst ? ThemeManager.AccentBrush3 : null;
@@ -758,7 +1198,7 @@ namespace OpenUtau.App.Controls {
             }
 
             for (int i = 1; i < pts.Count; i++) {
-                double p1Tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pts[i].X) - viewModel.Part.position;
+                double p1Tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pts[i].X) - part.position;
                 double p1Tone = note.AdjustedTone + pts[i].Y / 10.0;
                 Point p1 = viewModel.TickToneToPoint(p1Tick, p1Tone - 0.5);
                 CubicSplineSegment? curve = null;
@@ -771,7 +1211,7 @@ namespace OpenUtau.App.Controls {
                         }
                     }
                     if (i < pts.Count - 1) {
-                        double p2Tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pts[i + 1].X) - viewModel.Part.position;
+                        double p2Tick = project.timeAxis.MsPosToTickPos(note.PositionMs + pts[i + 1].X) - part.position;
                         double p2Tone = note.AdjustedTone + pts[i + 1].Y / 10.0;
                         p2 = viewModel.TickToneToPoint(p2Tick, p2Tone - 0.5);
                     } else if (pts[i].X < note.DurationMs) {
@@ -806,8 +1246,7 @@ namespace OpenUtau.App.Controls {
                     context.DrawGeometry(null, pen, pointGeometry);
                 }
             }
-            var geometry = new PolylineGeometry(points, false);
-            context.DrawGeometry(null, pen, geometry);
+            DrawPolyline(context, pen);
         }
 
         private void RenderVibrato(UNote note, NotesViewModel viewModel, DrawingContext context) {
@@ -820,15 +1259,14 @@ namespace OpenUtau.App.Controls {
             float nPeriod = (float)viewModel.Project.timeAxis.TicksBetweenMsPos(note.PositionMs, note.PositionMs + vibrato.period) / note.duration;
             float nPos = vibrato.NormalizedStart;
             var point = vibrato.Evaluate(nPos, nPeriod, note);
-            var points = new Points();
+            points.Clear();
             points.Add(viewModel.TickToneToPoint(point.X, point.Y - 0.5));
             while (nPos < 1) {
                 nPos = Math.Min(1, nPos + nPeriod / 16);
                 point = vibrato.Evaluate(nPos, nPeriod, note);
                 points.Add(viewModel.TickToneToPoint(point.X, point.Y - 0.5));
             }
-            var geometry = new PolylineGeometry(points, false);
-            context.DrawGeometry(null, pen, geometry);
+            DrawPolyline(context, pen);
         }
 
         private readonly Geometry vibratoIcon = Geometry.Parse("M-6.5 1 L-6 1.5 L-4.5 0 L-2 2.5 L0.5 0 L3 2.5 L6.5 -1 L6 -1.5 L4.5 0 L2 -2.5 L-0.5 0 L-3 -2.5 Z");
@@ -875,26 +1313,40 @@ namespace OpenUtau.App.Controls {
             context.DrawLine(pen, periodEnd, periodEnd + new Vector(0, height));
         }
 
-        private void RenderFinalPitch(double leftTick, double rightTick, NotesViewModel viewModel, DrawingContext context) {
-            var pen = ThemeManager.FinalPitchPen!;
-            lock (Part!) {
-                foreach (var phrase in Part!.renderPhrases) {
-                    if (phrase.position - Part.position > rightTick || phrase.end - Part.position < leftTick) {
+        private void RenderFinalPitch(UVoicePart part, double leftTick, double rightTick, NotesViewModel viewModel, DrawingContext context, bool bright = false) {
+            var pen = bright ? pitchEditPen : ThemeManager.FinalPitchPen!;
+            var pitchTheme = renderSingerTheme;
+            if (!bright && pitchTheme?.HasPitchColor == true) {
+                pen = pitchTheme.GetPen(pitchTheme.PitchColor);
+            }
+            lock (part) {
+                foreach (var phrase in part.renderPhrases) {
+                    if (phrase.position - part.position > rightTick || phrase.end - part.position < leftTick) {
                         continue;
                     }
-                    int pitchStart = phrase.position - phrase.leading - Part.position;
+                    int pitchStart = phrase.position - phrase.leading - part.position;
+                    int stride = Math.Max(1, (int)Math.Ceiling(1.5 / (5 * TickWidth)));
                     int startIdx = (int)Math.Max(0, (leftTick - pitchStart) / 5);
+                    startIdx -= startIdx % stride;
                     int endIdx = (int)Math.Min(phrase.pitches.Length, (rightTick - pitchStart) / 5 + 1);
-                    var points = new Points();
-                    for (int i = startIdx; i < endIdx; ++i) {
+                    points.Clear();
+                    for (int i = startIdx; i < endIdx; i += stride) {
                         int t = pitchStart + i * 5;
                         float p = phrase.pitches[i];
                         points.Add(viewModel.TickToneToPoint(t, p / 100 - 0.5));
                     }
-                    var geometry = new PolylineGeometry(points, false);
-                    context.DrawGeometry(null, pen, geometry);
+                    DrawPolyline(context, pen);
                 }
             }
+        }
+
+        private void DrawPolyline(DrawingContext context, IPen? pen) {
+            // Drawing is deferred; use an immutable snapshot so later point edits cannot
+            // mutate geometry already queued for the current render pass.
+            if (points.Count < 2) {
+                return;
+            }
+            context.DrawGeometry(null, pen, new PolylineGeometry(points.ToArray(), false));
         }
     }
 }

@@ -34,7 +34,7 @@ namespace OpenUtau.App {
             Log.Information($"{RuntimeInformation.OSDescription} " +
                 $"{RuntimeInformation.OSArchitecture} " +
                 $"{RuntimeInformation.ProcessArchitecture}");
-            Log.Information($"OpenUtau v{Assembly.GetEntryAssembly()?.GetName().Version} " +
+            Log.Information($"UtauV v{Assembly.GetEntryAssembly()?.GetName().Version} " +
                 $"{RuntimeInformation.RuntimeIdentifier}");
             Log.Information($"Data path = {PathManager.Inst.DataPath}");
             Log.Information($"Cache path = {PathManager.Inst.CachePath}");
@@ -81,16 +81,24 @@ namespace OpenUtau.App {
                 .UsePlatformDetect()
                 .LogToTrace()
                 .UseReactiveUI(_ => { })
-                .With(fontOptions)
-                .With(new SkiaOptions
-                {
-                    MaxGpuResourceSizeBytes = 256 * 1024 * 1024 // 256 MB
-                });
+                .With(fontOptions);
             
             if (OS.IsLinux() && Core.Util.Preferences.Default.UseWayland) {
                 builder.UseWaylandWithFallback();
             }
             
+            if (OS.IsWindows()) {
+                var modes = Core.Util.Preferences.Default.WindowsRenderBackend switch {
+                    1 => new[] { Win32RenderingMode.AngleEgl, Win32RenderingMode.Software },
+                    2 => new[] { Win32RenderingMode.Wgl, Win32RenderingMode.Software },
+                    3 => new[] { Win32RenderingMode.Software },
+                    _ => null,
+                };
+                if (modes != null) {
+                    builder.With(new Win32PlatformOptions { RenderingMode = modes });
+                }
+            }
+
             return builder.With(new X11PlatformOptions {
                 EnableIme = true
             });

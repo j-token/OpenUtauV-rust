@@ -130,7 +130,7 @@ namespace OpenUtau.Core.G2p {
                     _ => phonemes[i]
                 };
             }
-            
+
             // end coda
             
             if ((phonemes.Count >= 2) && IsVowel(phonemes[^2]) && IsGlide(phonemes[^1])) phonemes[^1] = phonemes[^1].ToUpperInvariant();

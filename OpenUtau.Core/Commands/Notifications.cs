@@ -216,17 +216,17 @@ namespace OpenUtau.Core {
 
         public override string ToString() => Rendered
             ? $"Phrase Status | {Part.DisplayName} {StartTick}-{EndTick} Rendered"
-            : $"Phrase Status | {Part.DisplayName} {StartTick}-{EndTick} Unrendered";
+            : $"Phrase Status | {Part.DisplayName} {StartTick}-{EndTick} Unrendered ";
     }
 
     public class RebuildPhraseBlocksNotification : UNotification {
         public UVoicePart Part { get; }
-        public override bool Silent => true;
 
         public RebuildPhraseBlocksNotification(UVoicePart part) {
             Part = part;
         }
 
+        public override bool Silent => true;
         public override string ToString() => $"Rebuild phrase blocks | {Part.DisplayName}";
     }
 
@@ -362,6 +362,7 @@ namespace OpenUtau.Core {
             this.focusTick = focusTick;
         }
 
+        public override bool Silent => true;
         public override string ToString() => "Pre-render notification.";
     }
 
@@ -369,7 +370,22 @@ namespace OpenUtau.Core {
         public PartRenderedNotification(UVoicePart part) {
             this.part = part;
         }
+        public override bool Silent => true;
         public override string ToString() => "Part rendered.";
+    }
+
+    public class PhraseRenderedNotification : UNotification {
+        public readonly RenderPhrase phrase;
+        public readonly RenderResult result;
+        public readonly int trackNo;
+        public override bool Silent => true;
+        public PhraseRenderedNotification(UVoicePart part, RenderPhrase phrase, RenderResult result, int trackNo) {
+            this.part = part;
+            this.phrase = phrase;
+            this.result = result;
+            this.trackNo = trackNo;
+        }
+        public override string ToString() => "Phrase rendered.";
     }
 
     public class RealCurvesUpdatedNotification : UNotification {

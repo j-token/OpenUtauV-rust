@@ -10,7 +10,10 @@ using Serilog;
 
 namespace OpenUtau.Core.Format {
     public class Ustx {
+        // USTX 0.10 is the current file format version. Older versions refuse
+        // projects with masked curves they would drop.
         public static readonly Version kUstxVersion = new Version(0, 10);
+        private static readonly Version kLatestReadableUstxVersion = kUstxVersion;
 
         public const string DYN = "dyn";
         public const string PITD = "pitd";
@@ -34,13 +37,13 @@ namespace OpenUtau.Core.Format {
         public const string SHFC = "shfc";
         public const string TENC = "tenc";
         public const string VOIC = "voic";
-        public const string CLRY = "clry";
+        public const string XSYC = "xsyc";
         public const string XSY = "xsy";
         public const string GRWC = "grwc";
         public const string RPIT = "rpit";
         public const string PITO = "pito";
 
-        public static readonly string[] required = { DYN, PITD, CLR, ENG, VEL, VOL, ATK, DEC };
+        public static readonly string[] required = { DYN, PITD, CLR, ENG, VEL, VOL, ATK, DEC, GEN, GENC, BRE, BREC, LPF, NORM, MOD, MODP, ALT, DIR, SHFT, SHFC, TENC, VOIC };
 
         public static void AddDefaultExpressions(UProject project) {
             project.RegisterExpression(new UExpressionDescriptor("dynamics (curve)", DYN, -240, 120, 0) { type = UExpressionType.Curve });
@@ -65,7 +68,7 @@ namespace OpenUtau.Core.Format {
             project.RegisterExpression(new UExpressionDescriptor("tone shift (curve)", SHFC, -1200, 1200, 0) { type = UExpressionType.Curve });
             project.RegisterExpression(new UExpressionDescriptor("tension (curve)", TENC, -100, 100, 0) { type = UExpressionType.Curve });
             project.RegisterExpression(new UExpressionDescriptor("voicing (curve)", VOIC, 0, 100, 100) { type = UExpressionType.Curve });
-            project.RegisterExpression(new UExpressionDescriptor("voice color y", CLRY, false, new string[0]));
+            project.RegisterExpression(new UExpressionDescriptor("cross synthesis color", XSYC, false, new string[0]));
             project.RegisterExpression(new UExpressionDescriptor("cross synthesis (curve)", XSY, 0, 100, 0) { type = UExpressionType.Curve });
             project.RegisterExpression(new UExpressionDescriptor("growl (curve)", GRWC, 0, 100, 0) { type = UExpressionType.Curve });
             // Absolute pitches in cents, for expression graphs: the pitch the DiffSinger pitch model rendered, and
@@ -127,10 +130,14 @@ namespace OpenUtau.Core.Format {
             try {
                 project.ustxVersion = kUstxVersion;
                 project.BeforeSave();
-                File.WriteAllText(filePath, Yaml.DefaultSerializer.Serialize(project), Encoding.UTF8);
+                string tempPath = filePath + ".tmp";
+                File.WriteAllText(tempPath, Yaml.DefaultSerializer.Serialize(project), Encoding.UTF8);
+                File.Move(tempPath, filePath, true);
                 project.AfterSave();
-                Preferences.Default.RecoveryPath = filePath;
-                Preferences.Save();
+                if (filePath != project.FilePath) {
+                    Preferences.Default.RecoveryPath = filePath;
+                    Preferences.Save();
+                }
             } catch (Exception ex) {
                 Log.Error(ex, $"Failed to autosave: {filePath}");
             }
@@ -144,7 +151,7 @@ namespace OpenUtau.Core.Format {
             project.Saved = true;
             project.AfterLoad();
             project.ValidateFull();
-            if (project.ustxVersion > kUstxVersion) {
+            if (project.ustxVersion > kLatestReadableUstxVersion) {
                 throw new MessageCustomizableException($"Project file is newer than software: {filePath}", $"<translate:errors.failed.opennewerproject>:\n{filePath}", new FileFormatException("Project file is newer than software."));
             }
             if (project.ustxVersion < kUstxVersion) {

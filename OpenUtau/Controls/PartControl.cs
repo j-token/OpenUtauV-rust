@@ -7,6 +7,9 @@ using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using NWaves.Signals;
+using OpenUtau.Core;
 using OpenUtau.Core.Render;
 using OpenUtau.Core.Format;
 using OpenUtau.Core.Ustx;
@@ -194,7 +197,7 @@ namespace OpenUtau.App.Controls {
         }
 
         public override void Render(DrawingContext context) {
-            var backgroundBrush = Selected ? ThemeManager.AccentBrush2 : ThemeManager.AccentBrush1;
+            var backgroundBrush = GetBackgroundBrush();
             // Background
             if (Preferences.Default.RenderStatusInTrackBar && part is UVoicePart { notes.Count: > 0 }) {
                 context.DrawRectangle(Selected ? ThemeManager.AccentBrush2Semi : ThemeManager.AccentBrush1Semi, null, new Rect(1, 0, Width - 1, Height - 1), 4, 4);
@@ -211,10 +214,11 @@ namespace OpenUtau.App.Controls {
                     for (int i = 0; i < phraseBlocks.Length; i++) {
                         var (phrase, rendered) = phraseBlocks[i];
 
+                        int phraseStart = (int)((phrase.position - part.position) * tickWidth);
                         int startX = (int) phraseRects.ElementAtOrDefault(i-1).Right;
-                        int endX = (int)((phrase.end - part.position) * tickWidth);
+                        int width = (int)((phrase.end * tickWidth - phrase.position * tickWidth) + (phraseStart - startX));
+                        int endX = startX + width;
 
-                        // Extend to end of part if notes aren't at end of part.
                         if (i == phraseBlocks.Length - 1) endX = (int)((part.End - part.position) * tickWidth);
 
                         Point topLeft = new Point(startX, 1);
@@ -285,6 +289,21 @@ namespace OpenUtau.App.Controls {
             }
         }
 
+        private IBrush GetBackgroundBrush() {
+            var background = Selected ? ThemeManager.AccentBrush2 : ThemeManager.AccentBrush1;
+            if (Preferences.Default.UseTrackColor &&
+                0 <= part.trackNo && part.trackNo < DocManager.Inst.Project.tracks.Count) {
+                var color = ThemeManager.GetTrackColor(DocManager.Inst.Project.tracks[part.trackNo].TrackColor);
+                background = Selected ? color.AccentColorLight : color.AccentColor;
+            }
+            if (background is SolidColorBrush solidColor) {
+                return new SolidColorBrush(solidColor.Color) {
+                    Opacity = Math.Clamp(Preferences.Default.TrackColorOpacity, 0, 1),
+                };
+            }
+            return background;
+        }
+
         // The file's channels as lanes, on a grid from the part's start: scrolling
         // moves the whole control, so it never re-bins the samples.
         private void DrawWaveform(DrawingContext context, UWavePart wavePart) {
@@ -345,7 +364,6 @@ namespace OpenUtau.App.Controls {
         /// <summary>
         /// Updates render status of phrases within range, then updates visual if any change.
         /// Supports updating multiple phrases if any part of phrase within startTick/endTick.
-        /// startTick/endTick use the absolute position of the phrase.
         /// </summary>
         public void UpdateRenderStatus(int startTick, int endTick, bool rendered) {
             if (startTick > endTick) {
@@ -357,8 +375,8 @@ namespace OpenUtau.App.Controls {
             for (var index = 0; index < phraseBlocks.Length; index++) {
                 var phraseBlock = phraseBlocks[index];
 
-                // Filters phrases outside range.
-                if (phraseBlock.phrase.end <= startTick || endTick <= phraseBlock.phrase.position) continue;
+                // Filters phrases that do not intersect the range.
+                if (phraseBlock.phrase.end < startTick || phraseBlock.phrase.position > endTick) continue;
                 if (phraseBlock.rendered == rendered) continue;
 
                 phraseBlocks[index] = phraseBlock with { rendered = rendered };
@@ -387,7 +405,8 @@ namespace OpenUtau.App.Controls {
 
         /// <summary>
         /// Updates the phrase blocks based on voicePart, retains render status if phrases match.
-        /// Computationally expensive.
+        /// A rendered phrase keeps its status wherever it ends up, so phrases that are still up
+        /// to date are not blanked when the phrase list is rebuilt in a different order.
         /// </summary>
         /// <param name="voicePart">VoicePart to check render blocks by</param>
         /// <returns>Visual update required</returns>
@@ -399,10 +418,11 @@ namespace OpenUtau.App.Controls {
                 where phraseBlock.rendered
                 select phraseBlock.phrase)
                 .ToList();
+            Log.Information("Rebuilding phrase blocks for {0}", voicePart.DisplayName);
 
             foreach (var partPhrase in voicePart.renderPhrases) {
+                // Search for a rendered phrase that still exists in the part, in any position.
                 bool rendered = false;
-                // Search for rendered phrase that exists in voicePart
                 foreach (var renderedPhrase in renderedPhrases) {
                     if (partPhrase.hash == renderedPhrase.hash) {
                         rendered = true;
@@ -427,7 +447,7 @@ namespace OpenUtau.App.Controls {
         }
 
         /// <summary>
-        /// Sets all phrase blocks, and updates visual.
+        /// Sets the render status of every phrase block in the part.
         /// </summary>
         public void SetAllBlocks(bool state) {
             UpdateRenderStatus(part.position, part.End, state);

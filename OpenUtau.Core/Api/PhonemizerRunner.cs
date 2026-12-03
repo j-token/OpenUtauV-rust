@@ -60,7 +60,11 @@ namespace OpenUtau.Api {
                     }
                     for (int i = toRun.Count - 1; i >= 0; i--) {
                         if (parts.Remove(toRun[i].part)) {
-                            SendResponse(Phonemize(toRun[i]));
+                            try {
+                                SendResponse(Phonemize(toRun[i]));
+                            } catch (Exception e) {
+                                Log.Error(e, "Phonemizer loop iteration failed.");
+                            }
                         }
                     }
                     parts.Clear();
@@ -68,36 +72,6 @@ namespace OpenUtau.Api {
                     try {
                         toRun.Add(requests.Take(shutdown.Token));
                     } catch (OperationCanceledException) { }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Calls SetSinger, showing "Initializing phonemizer..." only if it takes
-        /// noticeably long, so the common no-op call does not flicker the progress bar.
-        /// </summary>
-        static void SetSingerWithProgress(Phonemizer p, USinger singer) {
-            const int showAfterMs = 300;
-            var gate = new object();
-            bool shown = false;
-            bool done = false;
-            using var timer = new Timer(_ => {
-                lock (gate) {
-                    if (done) {
-                        return;
-                    }
-                    shown = true;
-                    DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Initializing {p.Name}..."));
-                }
-            }, null, showAfterMs, Timeout.Infinite);
-            try {
-                p.SetSinger(singer);
-            } finally {
-                lock (gate) {
-                    done = true;
-                    if (shown) {
-                        DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, ""));
-                    }
                 }
             }
         }
@@ -134,7 +108,7 @@ namespace OpenUtau.Api {
             foreach (var p in phonemizers) {
                 p.SetUpException = null;
                 try {
-                    SetSingerWithProgress(p, request.singer);
+                    p.SetSinger(request.singer);
                 } catch (Exception e) {
                     Log.Error(e, $"phonemizer failed to set singer.");
                     p.SetUpException = e;
@@ -180,7 +154,7 @@ namespace OpenUtau.Api {
                     var thisLast = notes[i].Last();
                     nextIsNeighbour = thisLast.position + thisLast.duration >= next.Value.position;
                 }
-                if (next != null && result.Count > 0 && result[0].Length > 0) {
+                if (next != null && nextIsNeighbour && result.Count > 0 && result[0].Length > 0) {
                     var end = notes[i].Last().position + notes[i].Last().duration;
                     int endPushback = Math.Min(0, result[0][0].position - end);
                     notes[i][notes[i].Length - 1].duration += endPushback;

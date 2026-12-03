@@ -69,7 +69,7 @@ namespace OpenUtau.Classic {
             NoWrapperScript = ext != ".exe" && ext != ".bat";
             //Check if should use wine
             winePath = Preferences.Default.WinePath;
-            useWine =  !string.IsNullOrEmpty(winePath) && !NoWrapperScript;
+            useWine = !string.IsNullOrEmpty(winePath) && !NoWrapperScript;
             //Load Resampler Manifest
             Manifest = LoadManifest();
             //Make moresampler happy

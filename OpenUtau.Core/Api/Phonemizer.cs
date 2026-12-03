@@ -136,6 +136,11 @@ namespace OpenUtau.Api {
             /// </summary>
             public List<PhonemeExpression> expressions;
 
+            /// <summary>
+            /// When set to false, disables clumping specifically for this individual phoneme.
+            /// </summary>
+            public bool? clump;
+
             public override string ToString() => $"\"{phoneme}\" pos:{position}";
         }
 
@@ -169,12 +174,6 @@ namespace OpenUtau.Api {
         /// a phonemizer can also use this method to load singer-specific resource,
         /// such as a custom dictionary file in the singer directory.
         /// Use singer.Location to access the singer directory.
-        ///
-        /// This method, SetUp, Process and CleanUp are always called from a single
-        /// background thread and never concurrently, so it is fine to block here
-        /// while loading. Do not load on another thread: Process may otherwise run
-        /// against half-initialized state. OpenUtau shows a progress indicator if
-        /// this call takes long.
         ///
         /// Do not modify the singer.
         /// </summary>
@@ -250,11 +249,21 @@ namespace OpenUtau.Api {
             return result;
         }
 
-        [Obsolete("No-op. Load synchronously in SetSinger; phonemizer methods run on a single thread and OpenUtau reports progress itself.")]
-        protected void OnAsyncInitStarted() { }
+        public bool Testing { get; set; } = false;
 
-        [Obsolete("No-op. Load synchronously in SetSinger; phonemizer methods run on a single thread and OpenUtau reports progress itself.")]
-        protected void OnAsyncInitFinished() { }
+        protected void OnAsyncInitStarted() {
+            if (!Testing) {
+                DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, "Initializing phonemizer..."));
+            }
+        }
+
+        protected void OnAsyncInitFinished() {
+            if (!Testing) {
+                DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, ""));
+                DocManager.Inst.ExecuteCmd(new ValidateProjectNotification());
+                DocManager.Inst.ExecuteCmd(new PreRenderNotification());
+            }
+        }
 
         protected Result MakeSimpleResult(string phoneme) {
             return new Result() {
@@ -297,10 +306,10 @@ namespace OpenUtau.Api {
 
         public string GetParentVoiceColor() {
             if (project != null && track != null) {
-                if (track.TryGetExpDescriptor(project, Core.Format.Ustx.CLR, out var trackCLR) && trackCLR.options != null) {
+                if (track.TryGetExpDescriptor(project, Core.Format.Ustx.CLR, out var trackCLR)) {
                     int index = (int)trackCLR.CustomDefaultValue;
-                    if (index >= 0 && index < trackCLR.options.Length) {
-                        return trackCLR.options[index] ?? string.Empty;
+                    if (index >= 0 && index < track.VoiceColorExp.options.Length) {
+                        return track.VoiceColorExp.options[index];
                     }
                 }
             }
@@ -324,5 +333,11 @@ namespace OpenUtau.Api {
             }
             return phoneme;
         }
+
+        /// <summary>
+        /// Controls whether ending/tail phonemes are clamped to note bounds or allowed to extend into trailing rests.
+        /// Set to false to allow dynamic, free-hanging release tails.
+        /// </summary>
+        public virtual bool ClumpEndingPhonemes => true;
     }
 }

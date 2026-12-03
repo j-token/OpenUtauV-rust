@@ -3,8 +3,10 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:vm="using:OpenUtau.App.ViewModels"
+        xmlns:c="clr-namespace:OpenUtau.App.Controls"
+        xmlns:controls="clr-namespace:Material.Styles.Controls;assembly=Material.Styles"
+        xmlns:styles="clr-namespace:Material.Styles;assembly=Material.Styles"
         mc:Ignorable="d" d:DesignWidth="700" d:DesignHeight="460"
-        x:DataType="vm:PreferencesViewModel"
         x:Class="OpenUtau.App.Views.PreferencesDialog"
         Icon="/Assets/open-utau.ico"
         Title="{DynamicResource prefs.caption}"
@@ -12,6 +14,8 @@
         Width="700" Height="460">
   <Window.Resources>
     <vm:CultureNameConverter x:Key="cultureNameConverter"/>
+    <vm:AutosaveModeConverter x:Key="autosaveModeConverter"/>
+    <vm:AutosaveIntervalConverter x:Key="autosaveIntervalConverter"/>
   </Window.Resources>
   <Window.Styles>
     <Style Selector="StackPanel">
@@ -31,6 +35,11 @@
       <Setter Property="FontSize" Value="11"/>
       <Setter Property="TextWrapping" Value="Wrap"/>
       <Setter Property="Margin" Value="4,0"/>
+    </Style>
+    <Style Selector="TextBlock.group-header">
+      <Setter Property="FontWeight" Value="Bold"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Margin" Value="0,18,0,4"/>
     </Style>
     <Style Selector="TextBox.no-input">
       <Setter Property="Focusable" Value="False"/>
@@ -54,7 +63,7 @@
       <Setter Property="HorizontalAlignment" Value="Right"/>
     </Style>
   </Window.Styles>
-  <Grid Margin="{Binding $parent[Window].WindowDecorationMargin}" ColumnDefinitions="150,*">
+<Grid Margin="{Binding $parent.WindowDecorationMargin}" ColumnDefinitions="150,*">
     <ListBox Classes="NoScroll" Name="DrawerList">
       <ListBox.Styles>
         <Style Selector="ListBoxItem">
@@ -104,7 +113,7 @@
           </Grid>
           <TextBlock Classes="restart"/>
           <Grid Margin="0,5,0,0">
-            <TextBlock Text="{DynamicResource prefs.general.sinewhennosinger}" HorizontalAlignment="Left"/>
+            <TextBlock Text="{DynamicResource prefs.general.sinewhenosinger}" HorizontalAlignment="Left"/>
             <ToggleSwitch IsChecked="{Binding PlaySineWhenNoSinger}"/>
           </Grid>
         </StackPanel>
@@ -138,18 +147,27 @@
             <ComboBoxItem Content="{DynamicResource prefs.playback.autoscrollmode.stationarycursor}"/>
             <ComboBoxItem Content="{DynamicResource prefs.playback.autoscrollmode.pagescroll}"/>
           </ComboBox>
-          <Grid ColumnDefinitions="Auto,8,20,8,*" Margin="0,10,0,0">
-            <TextBlock Grid.Column="0" Text="{DynamicResource prefs.playback.cursorposition}"/>
-            <TextBlock Grid.Column="2">
-              <TextBlock.Text>
-                <MultiBinding StringFormat="{}{0:#0.0}">
-                  <Binding Path="PlayPosMarkerMargin"/>
-                </MultiBinding>
-              </TextBlock.Text>
-            </TextBlock>
-            <Slider Grid.Column="4" Classes="fader" Value="{Binding PlayPosMarkerMargin}" Minimum="0" Maximum="1"
-                    TickPlacement="BottomRight" TickFrequency="0.1" IsSnapToTickEnabled="true"/>
-          </Grid>
+          <c:NumberSlider Label="{DynamicResource prefs.playback.cursorposition}" Margin="0,10,0,0"
+                          Value="{Binding PlayPosMarkerMargin}" Default="0.9" Minimum="0" Maximum="1"
+                          TickFrequency="0.1" IsSnapToTickEnabled="True" Format="{}{0:#0.0}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.playback.notehighlight.fadein}" Margin="0,10,0,0"
+                          Value="{Binding PlaybackHighlightFadeInPerSecond}" Default="8.0" Minimum="0.1" Maximum="20"
+                          TickFrequency="0.1" IsSnapToTickEnabled="True" Format="{}{0:#0.0}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.playback.notehighlight.fadeout}" Margin="0,10,0,0"
+                          Value="{Binding PlaybackHighlightFadeOutPerSecond}" Default="6.2" Minimum="0.1" Maximum="20"
+                          TickFrequency="0.1" IsSnapToTickEnabled="True" Format="{}{0:#0.0}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.playback.notebounce.height}" Margin="0,10,0,0"
+                          Value="{Binding PlaybackNoteBounceHeight}" Default="12.0" Minimum="1" Maximum="40"
+                          TickFrequency="1" IsSnapToTickEnabled="True" Format="{}{0:#0}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.playback.notebounce.duration}" Margin="0,10,0,0"
+                          Value="{Binding PlaybackNoteBounceDuration}" Default="0.25" Minimum="0.05" Maximum="2"
+                          TickFrequency="0.05" IsSnapToTickEnabled="True" Format="{}{0:#0.00}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.playback.verticalfollow.margin}" Margin="0,10,0,0"
+                          Value="{Binding PlaybackVerticalFollowMargin}" Default="1.5" Minimum="0" Maximum="10"
+                          TickFrequency="0.5" IsSnapToTickEnabled="True" Format="{}{0:#0.0}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.playback.verticalfollow.damping}" Margin="0,10,0,0"
+                          Value="{Binding PlaybackVerticalFollowDamping}" Default="3" Minimum="1" Maximum="20"
+                          TickFrequency="0.5" IsSnapToTickEnabled="True" Format="{}{0:#0.0}"/>
           <TextBlock Text="{DynamicResource prefs.playback.metronome}" Margin="0,10,0,0"/>
           <Grid ColumnDefinitions="Auto,8,30,8,*" Margin="0,10,0,0">
             <TextBlock Grid.Column="0" Text="{DynamicResource prefs.playback.metronome.volume}"/>
@@ -214,6 +232,15 @@
             <Button Grid.Column="4" Content="{DynamicResource singers.refresh}"
                     HorizontalAlignment="Stretch" Click="ReloadSingers"/>
           </Grid>
+          <TextBlock Text="{DynamicResource prefs.paths.addlresampler}" Margin="0,10,0,0"/>
+          <Grid ColumnDefinitions="*,10,Auto" Margin="4,0,0,0" HorizontalAlignment="Stretch">
+            <TextBlock TextWrapping="Wrap" FontSize="11" Text="{Binding AdditionalResamplersPath}"/>
+            <Button Content="{DynamicResource button.open}" Grid.Column="2" Click="OpenAddlResamplersFolder"/>
+          </Grid>
+          <Grid HorizontalAlignment="Stretch" ColumnDefinitions="*,10,*">
+            <Button Grid.Column="0" Content="{DynamicResource button.reset}" HorizontalAlignment="Stretch" Click="ResetAddlResamplersPath"/>
+            <Button Grid.Column="2" Content="{DynamicResource button.select}" HorizontalAlignment="Stretch" Click="SelectAddlResamplersPath"/>
+          </Grid>
           <Grid Margin="0,5,0,0">
             <TextBlock Text="{DynamicResource prefs.paths.addlsinger.install}" HorizontalAlignment="Left"/>
             <ToggleSwitch IsChecked="{Binding InstallToAdditionalSingersPath}"/>
@@ -240,18 +267,9 @@
             <TextBlock Text="{DynamicResource prefs.rendering.prerender}" HorizontalAlignment="Left"/>
             <ToggleSwitch IsChecked="{Binding PreRender}"/>
           </Grid>
-          <Grid ColumnDefinitions="Auto,8,16,8,*">
-            <TextBlock Grid.Column="0" Text="{DynamicResource prefs.rendering.threads.numthreads}"/>
-            <TextBlock Grid.Column="2">
-              <TextBlock.Text>
-                <MultiBinding StringFormat="{}{0:#0}">
-                  <Binding Path="NumRenderThreads"/>
-                </MultiBinding>
-              </TextBlock.Text>
-            </TextBlock>
-            <Slider Grid.Column="4" Classes="fader" Value="{Binding NumRenderThreads}" Minimum="1" Maximum="{Binding LogicalCoreCount, Mode=OneTime}"
-                    TickPlacement="BottomRight" TickFrequency="1" IsSnapToTickEnabled="true"/>
-          </Grid>
+          <c:NumberSlider Label="{DynamicResource prefs.rendering.threads.numthreads}" Margin="0,10,0,0"
+                          Value="{Binding NumRenderThreads}" Default="2" Minimum="1" Maximum="{Binding LogicalCoreCount, Mode=OneTime}"
+                          TickFrequency="1" IsSnapToTickEnabled="True" Format="{}{0:#0}"/>
           <TextBlock TextWrapping="Wrap" Text="{DynamicResource prefs.rendering.threads.cpuwarn}" FontWeight="Bold"
                       Foreground="Red" Margin="0,0,0,4" IsVisible="{Binding HighThreads}" FontSize="11"/>
           <TextBlock Classes="restart"/>
@@ -278,10 +296,73 @@
 
         <!-- Appearance -->
         <StackPanel>
+          <TextBlock Classes="group-header" Text="{DynamicResource prefs.appearance.group.general}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.buttonradius}" Margin="0,10,0,0"
+                          Value="{Binding ButtonCornerRadius}" Default="0" Minimum="0" Maximum="10"
+                          TickFrequency="1" IsSnapToTickEnabled="False" Format="{}{0:#0.0}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.uiradius}" Margin="0,5,0,0"
+                          Value="{Binding UiCornerRadius}" Default="0" Minimum="0" Maximum="10"
+                          TickFrequency="1" IsSnapToTickEnabled="False" Format="{}{0:#0.0}"/>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.appearance.showportrait}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding ShowPortrait}"/>
+          </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.appearance.showicon}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding ShowIcon}"/>
+          </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.appearance.lipsync}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding LipSyncEnabled}"/>
+          </Grid>
+          <Grid Margin="0,5,0,0" IsEnabled="{Binding LipSyncEnabled}">
+            <TextBlock Text="{DynamicResource prefs.appearance.lipsyncinterpolation}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding LipSyncInterpolation}"/>
+          </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.appearance.usesingerflyout}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding UseSingerFlyout}"/>
+          </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.appearance.diffsingerbarstyle}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding DiffSingerBarStyle}"/>
+          </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.appearance.reduceanimations}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding ReduceAnimations}"/>
+          </Grid>
+          <StackPanel Margin="0,5,0,0">
+            <Grid>
+              <TextBlock Text="{DynamicResource prefs.appearance.lowperformance}" HorizontalAlignment="Left"/>
+              <ToggleSwitch IsChecked="{Binding LowPerformanceMode}"/>
+            </Grid>
+            <TextBlock Text="{DynamicResource prefs.appearance.lowperformance.hint}" TextWrapping="Wrap" Opacity="0.6" FontSize="11"/>
+          </StackPanel>
+          <StackPanel Margin="0,10,0,0">
+            <Grid ColumnDefinitions="*,auto">
+              <TextBlock Text="{DynamicResource prefs.appearance.playbackupdaterate}" HorizontalAlignment="Left"/>
+              <TextBlock Grid.Column="1" Text="{Binding PlaybackUpdateRate, StringFormat={}{0} Hz}"/>
+            </Grid>
+            <TextBlock Text="{DynamicResource prefs.appearance.playbackupdaterate.hint}" TextWrapping="Wrap" Opacity="0.6" FontSize="11"/>
+            <Slider Minimum="30" Maximum="{Binding PlaybackUpdateRateMax}" Value="{Binding PlaybackUpdateRate}"
+                    TickFrequency="1" IsSnapToTickEnabled="True"/>
+          </StackPanel>
+          <StackPanel Margin="0,5,0,0" IsVisible="{Binding IsWindows}">
+            <TextBlock Text="{DynamicResource prefs.appearance.renderbackend}"/>
+            <TextBlock Text="{DynamicResource prefs.appearance.renderbackend.hint}" TextWrapping="Wrap" Opacity="0.6" FontSize="11"/>
+            <ComboBox HorizontalAlignment="Stretch" SelectedIndex="{Binding WindowsRenderBackend}">
+              <ComboBoxItem Content="{DynamicResource prefs.appearance.renderbackend.auto}"/>
+              <ComboBoxItem Content="ANGLE (D3D11)"/>
+              <ComboBoxItem Content="WGL (OpenGL)"/>
+              <ComboBoxItem Content="Software"/>
+            </ComboBox>
+          </StackPanel>
+
+          <TextBlock Classes="group-header" Text="{DynamicResource prefs.appearance.group.theme}"/>
           <TextBlock Text="{DynamicResource prefs.appearance.theme}" Margin="0,10,0,0"/>
-          <Grid HorizontalAlignment="Stretch" ColumnDefinitions="*,auto,auto,auto">
+          <Grid HorizontalAlignment="Stretch" ColumnDefinitions="*,auto,auto,auto,auto">
             <ComboBox Grid.Column="0" IsEnabled="{Binding !IsThemeEditorOpen}" ItemsSource="{Binding ThemeItems}" SelectedItem="{Binding ThemeName}"/>
-            <Button Grid.Column="1" IsEnabled="{Binding !IsThemeEditorOpen}" IsVisible="{Binding ThemeEditable}" MinWidth="18" MinHeight="18" 
+            <Button Grid.Column="1" IsEnabled="{Binding !IsThemeEditorOpen}" IsVisible="{Binding ThemeEditable}" MinWidth="18" MinHeight="18"
                 Click="OpenCustomThemeEditor" Margin="5,0,0,0" Padding="0" ToolTip.Tip="{DynamicResource prefs.appearance.customtheme.edit.title}">
                 <Grid Width="18" Height="18">
                   <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -309,52 +390,76 @@
                     Data="M8.43 3.33 a0.38 0.38 0 0 0 -0.38 0.38 v4.35 H3.7 a0.38 0.38 0 0 0 -0.38 0.38 v1.13 c0 0.23 0.19 0.38 0.38 0.38 h4.35 v4.35 c0 0.23 0.19 0.38 0.38 0.38 h1.13 a0.38 0.38 0 0 0 0.38 -0.38 V9.97 h4.35 a0.38 0.38 0 0 0 0.38 -0.38 v-1.13 a0.38 0.38 0 0 0 -0.38 -0.38 H9.97 V3.7 a0.38 0.38 0 0 0 -0.38 -0.38 h-1.13 z" />
               </Grid>
             </Button>
+            <Button Grid.Column="4" IsEnabled="{Binding !IsThemeEditorOpen}" Click="OnCustomThemeImport" MinWidth="18" MinHeight="18"
+                Margin="5,0,0,0" Padding="0" ToolTip.Tip="{DynamicResource prefs.appearance.customtheme.import.tip}">
+              <Grid Width="18" Height="18">
+                  <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                    Classes="filled" Data="M5,20H19V18H5V19M19,9H15V3H9V9H5L12,16L19,9Z" >
+                    <Path.RenderTransform>
+                      <TransformGroup>
+                        <ScaleTransform ScaleX=".7" ScaleY=".7" />
+                        <TranslateTransform X="-2.7" Y="-2.7"/>
+                      </TransformGroup>
+                    </Path.RenderTransform>
+                  </Path>
+              </Grid>
+            </Button>
           </Grid>
-          <TextBlock Text="{DynamicResource prefs.appearance.uiscale}" Margin="0,10,0,0"/>
-          <Grid ColumnDefinitions="Auto,60,Auto,*,Auto" Margin="0,4,0,0">
-              <Button Grid.Column="0" Content="-" Width="32" HorizontalContentAlignment="Center"
-                      Command="{Binding DecreaseUiScale}"/>
-              <TextBlock Grid.Column="1" Text="{Binding UiScale, StringFormat={}{0:P0}}"
-                         TextAlignment="Center" VerticalAlignment="Center"/>
-              <Button Grid.Column="2" Content="+" Width="32" HorizontalContentAlignment="Center"
-                      Command="{Binding IncreaseUiScale}"/>
-              <Button Grid.Column="4" Content="100%" MinWidth="60" HorizontalContentAlignment="Center"
-                      Command="{Binding ResetUiScale}"/>
+          <Grid Margin="0,10,0,0">
+            <TextBlock Text="{DynamicResource prefs.appearance.singerthemes.enabled}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding UseCustomSingerTheme}"/>
           </Grid>
+          <Button Content="{DynamicResource prefs.appearance.singerthemes.manage}" Margin="0,6,0,0" HorizontalAlignment="Left"
+                  IsEnabled="{Binding !IsSingerThemeEditorOpen}" Click="OpenSingerThemeEditor"/>
+
+          <TextBlock Text="{DynamicResource prefs.appearance.bgimage}" Margin="0,10,0,0"/>
+          <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,2,0,0">
+            <TextBlock Grid.Column="0" Text="{Binding BackgroundImagePath}" TextWrapping="Wrap" VerticalAlignment="Center"
+                       Margin="4,0,6,0" IsVisible="{Binding BackgroundImagePath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            <TextBlock Grid.Column="0" Text="{DynamicResource prefs.appearance.bgimage.none}" VerticalAlignment="Center"
+                       Margin="4,0,6,0" IsVisible="{Binding BackgroundImagePath, Converter={x:Static StringConverters.IsNullOrEmpty}}"/>
+            <Button Grid.Column="1" Content="{DynamicResource button.select}" Click="SelectBackgroundImage" Margin="0,0,5,0"/>
+            <Button Grid.Column="2" Content="{DynamicResource button.reset}" Click="ResetBackgroundImage"/>
+          </Grid>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.bgimage.opacity}" Margin="0,5,0,0"
+                          Value="{Binding BackgroundImageOpacity}" Default="0.5" Minimum="0" Maximum="1"
+                          TickFrequency="0.05" IsSnapToTickEnabled="False" Format="{}{0:#0.00}"/>
+
+          <TextBlock Classes="group-header" Text="{DynamicResource prefs.appearance.group.font}"/>
           <TextBlock Text="{DynamicResource prefs.appearance.customfont}" Margin="0,10,0,0"/>
           <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,2,0,0">
-              <TextBlock Grid.Column="0" Text="{Binding UiFontPath}" TextWrapping="Wrap" VerticalAlignment="Center"
-                         Margin="4,0,6,0" IsVisible="{Binding UiFontPath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-              <TextBlock Grid.Column="0" Text="{DynamicResource prefs.appearance.customfont.none}" VerticalAlignment="Center"
-                         Margin="4,0,6,0" IsVisible="{Binding UiFontPath, Converter={x:Static StringConverters.IsNullOrEmpty}}"/>
-              <Button Grid.Column="1" Content="{DynamicResource button.select}" Click="SelectUiFont" Margin="0,0,5,0"/>
-              <Button Grid.Column="2" Content="{DynamicResource button.reset}" Click="ResetUiFont"/>
+            <TextBlock Grid.Column="0" Text="{Binding UiFontPath}" TextWrapping="Wrap" VerticalAlignment="Center"
+                       Margin="4,0,6,0" IsVisible="{Binding UiFontPath, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            <TextBlock Grid.Column="0" Text="{DynamicResource prefs.appearance.customfont.none}" VerticalAlignment="Center"
+                       Margin="4,0,6,0" IsVisible="{Binding UiFontPath, Converter={x:Static StringConverters.IsNullOrEmpty}}"/>
+            <Button Grid.Column="1" Content="{DynamicResource button.select}" Click="SelectUiFont" Margin="0,0,5,0"/>
+            <Button Grid.Column="2" Content="{DynamicResource button.reset}" Click="ResetUiFont"/>
           </Grid>
           <TextBlock Text="{DynamicResource prefs.appearance.customfont.family}" Margin="0,4,0,0"/>
           <ComboBox ItemsSource="{Binding UiFontFamilies}" SelectedItem="{Binding UiFontFamily}"
                     Margin="0,2,0,0" MaxDropDownHeight="320"/>
           <Grid Margin="0,5,0,0">
-              <TextBlock Text="{DynamicResource prefs.appearance.customfont.notes}" HorizontalAlignment="Left"/>
-              <ToggleSwitch IsChecked="{Binding UseUiFontForNotes}"/>
+            <TextBlock Text="{DynamicResource prefs.appearance.customfont.notes}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding UseUiFontForNotes}"/>
           </Grid>
-          <TextBlock Text="{DynamicResource prefs.appearance.degree}" Margin="0,10,0,0"/>
-          <ComboBox SelectedIndex="{Binding DegreeStyle}">
-            <ComboBoxItem Content="{DynamicResource prefs.appearance.degree.off}"/>
-            <ComboBoxItem Content="{DynamicResource prefs.appearance.degree.solfege}"/>
-            <ComboBoxItem Content="{DynamicResource prefs.appearance.degree.numbered}"/>
-          </ComboBox>
-          <Grid Margin="0,5,0,0">
-            <TextBlock Text="{DynamicResource prefs.appearance.trackcolor}" HorizontalAlignment="Left"/>
-            <ToggleSwitch IsChecked="{Binding UseTrackColor}"/>
-          </Grid>
-          <Grid Margin="0,5,0,0">
-            <TextBlock Text="{DynamicResource prefs.appearance.showportrait}" HorizontalAlignment="Left"/>
-            <ToggleSwitch IsChecked="{Binding ShowPortrait}"/>
-          </Grid>
-          <Grid Margin="0,5,0,0">
-            <TextBlock Text="{DynamicResource prefs.appearance.showicon}" HorizontalAlignment="Left"/>
-            <ToggleSwitch IsChecked="{Binding ShowIcon}"/>
-          </Grid>
+          <StackPanel IsVisible="{Binding !UseUiFontForNotes}">
+            <TextBlock Text="{DynamicResource prefs.appearance.customfont.notesfamily}" Margin="0,4,0,0"/>
+            <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+              <ComboBox Grid.Column="0" ItemsSource="{Binding UiFontFamilies}" SelectedItem="{Binding NoteFontFamily}"
+                        HorizontalAlignment="Stretch" MaxDropDownHeight="320"/>
+              <Button Grid.Column="1" Content="{DynamicResource button.reset}" Click="ResetNoteFont" Margin="5,0,0,0"/>
+            </Grid>
+          </StackPanel>
+          <TextBlock Classes="group-header" Text="{DynamicResource prefs.appearance.group.notes}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.noteradius}" Margin="0,10,0,0"
+                          Value="{Binding NoteCornerRadius}" Default="2" Minimum="0" Maximum="10"
+                          TickFrequency="1" IsSnapToTickEnabled="False" Format="{}{0:#0.0}"/>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.noteopacity}" Margin="0,5,0,0"
+                          Value="{Binding NoteOpacity}" Default="100" Minimum="0" Maximum="100"
+                          TickFrequency="10" IsSnapToTickEnabled="False" Format="{}{0:#0}%"/>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.notehighlight}" Margin="0,5,0,0"
+                          Value="{Binding NoteHighlightThickness}" Default="1" Minimum="0.5" Maximum="6"
+                          TickFrequency="0.5" IsSnapToTickEnabled="False" Format="{}{0:#0.0}"/>
           <Grid Margin="0,5,0,0">
             <TextBlock Text="{DynamicResource prefs.appearance.showghostnotes}" HorizontalAlignment="Left"/>
             <ToggleSwitch IsChecked="{Binding ShowGhostNotes}"/>
@@ -367,22 +472,43 @@
             <TextBlock Text="{DynamicResource prefs.appearance.notehoverglow}" HorizontalAlignment="Left"/>
             <ToggleSwitch IsChecked="{Binding NoteHoverGlow}"/>
           </Grid>
+
+          <TextBlock Classes="group-header" Text="{DynamicResource prefs.appearance.group.trackcolors}"/>
           <Grid Margin="0,5,0,0">
-            <TextBlock Text="{DynamicResource prefs.appearance.playbacknotehighlight}" HorizontalAlignment="Left"/>
-            <ToggleSwitch IsChecked="{Binding ShowPlaybackNoteHighlight}"/>
+            <TextBlock Text="{DynamicResource prefs.appearance.trackcolor}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding UseTrackColor}"/>
           </Grid>
           <Grid Margin="0,5,0,0">
-            <TextBlock Text="{DynamicResource prefs.appearance.playbacknotebounce}" HorizontalAlignment="Left"/>
-            <ToggleSwitch IsChecked="{Binding ShowPlaybackNoteBounce}"/>
+            <TextBlock Text="{DynamicResource prefs.appearance.trackcolor.pianoroll}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding UseTrackColorInPianoRoll}"/>
           </Grid>
-          <Grid Margin="0,5,0,0">
-            <TextBlock Text="{DynamicResource prefs.appearance.reduceanimations}" HorizontalAlignment="Left"/>
-            <ToggleSwitch IsChecked="{Binding ReduceAnimations}"/>
-          </Grid>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.trackcolor.opacity}" Margin="0,5,0,0"
+                          Value="{Binding TrackColorOpacity}" Default="100" Minimum="0" Maximum="100"
+                          TickFrequency="10" IsSnapToTickEnabled="False" Format="{}{0:#0}%"/>
+
+          <TextBlock Classes="group-header" Text="{DynamicResource prefs.appearance.group.pianoroll}"/>
+          <TextBlock Text="{DynamicResource prefs.appearance.degree}" Margin="0,10,0,0"/>
+          <ComboBox SelectedIndex="{Binding DegreeStyle}">
+            <ComboBoxItem Content="{DynamicResource prefs.appearance.degree.off}"/>
+            <ComboBoxItem Content="{DynamicResource prefs.appearance.degree.solfege}"/>
+            <ComboBoxItem Content="{DynamicResource prefs.appearance.degree.numbered}"/>
+          </ComboBox>
           <Grid Margin="0,5,0,0">
             <TextBlock Text="{DynamicResource prefs.appearance.detachpianoroll}" HorizontalAlignment="Left"/>
             <ToggleSwitch IsChecked="{Binding DetachPianoRoll}"/>
           </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.waveformphraseboundaries}" HorizontalAlignment="Left" />
+            <ToggleSwitch IsChecked="{Binding ShowWaveformPhraseBoundaries}" />
+          </Grid>
+          <Grid Margin="0,5,0,0" ToolTip.Tip="{DynamicResource prefs.appearance.pitcheditmode.tip}">
+            <TextBlock Text="{DynamicResource prefs.appearance.pitcheditmode}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding PitchEditMode}"/>
+          </Grid>
+          <c:NumberSlider Label="{DynamicResource prefs.appearance.pitcheditdim}" Margin="0,5,0,0"
+                          ToolTip.Tip="{DynamicResource prefs.appearance.pitcheditdim.tip}"
+                          Value="{Binding PitchEditDim}" Default="59" Minimum="0" Maximum="100"
+                          TickFrequency="10" IsSnapToTickEnabled="False" Format="{}{0:#0}%"/>
         </StackPanel>
 
         <!-- UTAU -->
@@ -413,6 +539,23 @@
             <Button Grid.Column="2" Content="{DynamicResource button.select}"
                     HorizontalAlignment="Stretch" Click="SelectSetParamPath"/>
           </Grid>
+          <Grid>
+            <TextBlock Text="{DynamicResource prefs.extendendingphonemes}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding ExtendEndingPhonemes}"/>
+          </Grid>
+          <TextBlock Text="{DynamicResource prefs.utau.crosspitchblend}" Margin="0,16,0,0" FontWeight="Bold"/>
+          <TextBlock Text="{DynamicResource prefs.utau.crosspitchblend.desc}" TextWrapping="Wrap" FontSize="11" Opacity="0.7"/>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.utau.crosspitchblend.enable}" HorizontalAlignment="Left"/>
+            <ToggleSwitch IsChecked="{Binding ExperimentalCrossPitchBlend}"/>
+          </Grid>
+          <TextBlock Text="{DynamicResource prefs.utau.crosspitchblend.mode}" Margin="0,5,0,0"
+                     IsEnabled="{Binding ExperimentalCrossPitchBlend}"/>
+          <ComboBox HorizontalAlignment="Stretch" SelectedIndex="{Binding CrossPitchBlendMode}"
+                    IsEnabled="{Binding ExperimentalCrossPitchBlend}">
+            <ComboBoxItem Content="{DynamicResource prefs.utau.crosspitchblend.mode.finalpitch}"/>
+            <ComboBoxItem Content="{DynamicResource prefs.utau.crosspitchblend.mode.notetone}"/>
+          </ComboBox>
         </StackPanel>
 
         <!-- DiffSinger -->
@@ -423,18 +566,9 @@
           <ComboBox HorizontalAlignment="Stretch"  ItemsSource="{Binding DiffSingerStepsVarianceOptions}" SelectedItem="{Binding DiffSingerStepsVariance}"/>
           <TextBlock Text="{DynamicResource prefs.rendering.diffsingerstepspitch}" Margin="0,10,0,0"/>
           <ComboBox HorizontalAlignment="Stretch"  ItemsSource="{Binding DiffSingerStepsPitchOptions}" SelectedItem="{Binding DiffSingerStepsPitch}"/>
-          <Grid ColumnDefinitions="Auto,8,40,8,*" Margin="0,10,0,0">
-              <TextBlock Grid.Column="0" Text="{DynamicResource prefs.rendering.diffsingerdepth}"/>
-              <TextBlock Grid.Column="2">
-                  <TextBlock.Text>
-                      <MultiBinding StringFormat="{}{0:#0}%">
-                          <Binding Path="DiffSingerDepth"/>
-                      </MultiBinding>
-                  </TextBlock.Text>
-              </TextBlock>
-              <Slider Grid.Column="4" Classes="fader" Value="{Binding DiffSingerDepth}" Minimum="0" Maximum="100"
-                      TickPlacement="BottomRight" TickFrequency="1" IsSnapToTickEnabled="true"/>
-          </Grid>
+          <c:NumberSlider Label="{DynamicResource prefs.rendering.diffsingerdepth}" Margin="0,10,0,0"
+                          Value="{Binding DiffSingerDepth}" Default="100" Minimum="0" Maximum="100"
+                          TickFrequency="1" IsSnapToTickEnabled="True" Format="{}{0:#0}%"/>
           <Grid Margin="0,5,0,0">
             <TextBlock Text="{DynamicResource prefs.cache.diffsingertensorcache}" HorizontalAlignment="Left" />
             <ToggleSwitch IsChecked="{Binding DiffSingerTensorCache}" />
@@ -444,8 +578,28 @@
             <ToggleSwitch IsChecked="{Binding DiffSingerVarianceLocalPitchPatch}" IsEnabled="{Binding DiffSingerTensorCache}" />
           </Grid>
           <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.rendering.diffsingertakelock}" HorizontalAlignment="Left" />
+            <ToggleSwitch IsChecked="{Binding DiffSingerTakeLock}" />
+          </Grid>
+          <Grid Margin="0,5,0,0">
             <TextBlock Text="{DynamicResource prefs.appearance.diffsingerlangcodehide}" HorizontalAlignment="Left" />
             <ToggleSwitch IsChecked="{Binding DiffSingerLangCodeHide}" />
+          </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.rendering.diffsingerpitchlocalretaking}" HorizontalAlignment="Left" />
+            <ToggleSwitch IsChecked="{Binding DiffSingerLocalRetaking}" />
+          </Grid>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.rendering.diffsingerautosp}" HorizontalAlignment="Left" VerticalAlignment="Center" />
+            <ToggleSwitch IsChecked="{Binding DiffSingerAutoSP}" />
+          </Grid>
+          <c:NumberSlider Label="{DynamicResource prefs.rendering.diffsingerautospms}" Margin="0,5,0,0"
+                          IsEnabled="{Binding DiffSingerAutoSP}"
+                          Value="{Binding DiffSingerAutoSPMs}" Default="40" Minimum="10" Maximum="200"
+                          TickFrequency="5" IsSnapToTickEnabled="True" Format="{}{0:#0}"/>
+          <Grid Margin="0,5,0,0">
+            <TextBlock Text="{DynamicResource prefs.diffsinger.renderphraseboundaries}" HorizontalAlignment="Left" />
+            <ToggleSwitch IsChecked="{Binding DiffSingerShowRenderPhraseBoundaries}" />
           </Grid>
         </StackPanel>
 
@@ -460,11 +614,36 @@
             <CheckBox IsChecked="{Binding RememberVsqx}" Grid.Column="0" Grid.Row="2" VerticalAlignment="Center"/>
             <TextBlock Text=" .vsqx" Grid.Column="1" Grid.Row="2" VerticalAlignment="Center"/>
           </Grid>
-          <Grid IsVisible="{OnPlatform Default=false, Linux=True}" Margin="0,10,0,0">
-            <TextBlock Text="{DynamicResource prefs.advanced.wayland}" HorizontalAlignment="Left"/>
-            <ToggleSwitch IsChecked="{Binding Wayland}"/>
+          <TextBlock Text="{DynamicResource prefs.advanced.autosave.mode}" Margin="0,10,0,0"/>
+          <ComboBox ItemsSource="{Binding AutosaveModeOptions}" SelectedItem="{Binding Autosave}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Converter={StaticResource autosaveModeConverter}}"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="{DynamicResource prefs.advanced.autosave.interval}" Margin="0,10,0,0"
+                     IsVisible="{Binding IsAutosaveEnabled}"/>
+          <ComboBox ItemsSource="{Binding AutosaveIntervals}" SelectedIndex="{Binding AutosaveIntervalIndex}"
+                    IsVisible="{Binding IsAutosaveEnabled}">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Converter={StaticResource autosaveIntervalConverter}}"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <TextBlock Text="{DynamicResource prefs.advanced.ffmpegpath}" Margin="0,10,0,0"/>
+          <TextBox Classes="no-input" HorizontalAlignment="Stretch" Margin="0,4" TextWrapping="Wrap"
+                    PlaceholderText="{DynamicResource prefs.placeholdertext.none}" FontSize="11"
+                    Text="{Binding FfmpegPath}" />
+          <Grid HorizontalAlignment="Stretch" ColumnDefinitions="*,10,*,10,*">
+            <Button Grid.Column="0" Content="{DynamicResource button.reset}"
+                    HorizontalAlignment="Stretch" Click="ResetFfmpegPath"/>
+            <Button Grid.Column="2" Content="{DynamicResource button.select}"
+                    HorizontalAlignment="Stretch" Click="SelectFfmpegPath"/>
+            <Button Grid.Column="4" Content="{DynamicResource prefs.paths.detect}"
+                    HorizontalAlignment="Stretch" Click="DetectFfmpegPath"/>
           </Grid>
-          <TextBlock Classes="restart" IsVisible="{OnPlatform Default=false, Linux=True}"/>
           <TextBlock Text="{DynamicResource prefs.advanced.winepath}" 
                       IsVisible="{OnPlatform Windows=False, Default=True}" Margin="0,10,0,0"/>
           <TextBox Classes="no-input" HorizontalAlignment="Stretch" Margin="0,4" TextWrapping="Wrap"

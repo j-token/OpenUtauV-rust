@@ -249,6 +249,38 @@ namespace OpenUtau.Core {
         }
     }
 
+    public class DiffSingerRetakeCommand : NoteCommand {
+        readonly int[] newRetakes;
+        readonly int[] oldRetakes;
+
+        public DiffSingerRetakeCommand(UVoicePart part, IEnumerable<UNote> notes, IEnumerable<int> retakes)
+            : base(part, notes) {
+            newRetakes = retakes.Select(retake => Math.Max(0, retake)).ToArray();
+            if (Notes.Length != newRetakes.Length) {
+                throw new ArgumentException("Notes count and DiffSinger retake count do not match.");
+            }
+            oldRetakes = Notes.Select(note => note.diffSingerRetake).ToArray();
+        }
+
+        public override string ToString() => "Regenerate DiffSinger phrase";
+
+        public override void Execute() {
+            lock (Part) {
+                for (int i = 0; i < Notes.Length; i++) {
+                    Notes[i].diffSingerRetake = newRetakes[i];
+                }
+            }
+        }
+
+        public override void Unexecute() {
+            lock (Part) {
+                for (int i = 0; i < Notes.Length; i++) {
+                    Notes[i].diffSingerRetake = oldRetakes[i];
+                }
+            }
+        }
+    }
+
     public abstract class VibratoCommand : NoteCommand {
         public VibratoCommand(UVoicePart part, UNote note) : base(part, note) { }
         public override ValidateOptions ValidateOptions => new ValidateOptions {
@@ -476,6 +508,113 @@ namespace OpenUtau.Core {
         }
     }
 
+    public class VibratoVariationDepthCommand : VibratoCommand {
+        readonly UNote note;
+        readonly float newVariation;
+        readonly float oldVariation;
+
+        public VibratoVariationDepthCommand(UVoicePart part, UNote note, float variation) : base(part, note) {
+            this.note = note;
+            newVariation = variation;
+            oldVariation = note.vibrato.variation;
+        }
+
+        public override string ToString() {
+            return "Change vibrato variation depth";
+        }
+
+        public override void Execute() {
+            lock (Part) {
+                note.vibrato.variation = newVariation;
+            }
+        }
+        public override void Unexecute() {
+            lock (Part) {
+                note.vibrato.variation = oldVariation;
+            }
+        }
+    }
+
+    public class VibratoPitchVariationCommand : VibratoCommand {
+        readonly UNote note;
+        readonly float newPitchVariation;
+        readonly float oldPitchVariation;
+
+        public VibratoPitchVariationCommand(UVoicePart part, UNote note, float pitchVariation) : base(part, note) {
+            this.note = note;
+            newPitchVariation = pitchVariation;
+            oldPitchVariation = note.vibrato.pitchVariation;
+        }
+
+        public override string ToString() {
+            return "Change vibrato pitch variation depth";
+        }
+
+        public override void Execute() {
+            lock (Part) {
+                note.vibrato.pitchVariation = newPitchVariation;
+            }
+        }
+        public override void Unexecute() {
+            lock (Part) {
+                note.vibrato.pitchVariation = oldPitchVariation;
+            }
+        }
+    }
+
+    public class VibratoVariationFrequencyCommand : VibratoCommand {
+        readonly UNote note;
+        readonly float newVariationFreq;
+        readonly float oldVariationFreq;
+
+        public VibratoVariationFrequencyCommand(UVoicePart part, UNote note, float frequency) : base(part, note) {
+            this.note = note;
+            newVariationFreq = frequency;
+            oldVariationFreq = note.vibrato.variationFreq;
+        }
+
+        public override string ToString() {
+            return "Change vibrato variation frequency";
+        }
+
+        public override void Execute() {
+            lock (Part) {
+                note.vibrato.variationFreq = newVariationFreq;
+            }
+        }
+        public override void Unexecute() {
+            lock (Part) {
+                note.vibrato.variationFreq = oldVariationFreq;
+            }
+        }
+    }
+
+    public class VibratoVariationSeedCommand : VibratoCommand {
+        readonly UNote note;
+        readonly int newVariationSeed;
+        readonly int oldVariationSeed;
+
+        public VibratoVariationSeedCommand(UVoicePart part, UNote note, int seed) : base(part, note) {
+            this.note = note;
+            newVariationSeed = seed;
+            oldVariationSeed = note.vibrato.variationSeed;
+        }
+
+        public override string ToString() {
+            return "Change vibrato variation seed";
+        }
+
+        public override void Execute() {
+            lock (Part) {
+                note.vibrato.variationSeed = newVariationSeed;
+            }
+        }
+        public override void Unexecute() {
+            lock (Part) {
+                note.vibrato.variationSeed = oldVariationSeed;
+            }
+        }
+    }
 
     public class PhonemeOffsetCommand : NoteCommand {
         readonly UNote note;

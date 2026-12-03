@@ -19,7 +19,7 @@ namespace OpenUtau.App {
         private static int NSAppInitState;
         #endif
         public static FilePickerFileType ProjectFiles { get; } = new("Project Files") {
-            Patterns = new[] { "*.ustx", "*.vsqx", "*.ust", "*.mid", "*.midi", "*.ufdata", "*.musicxml", "*.svp" },
+            Patterns = new[] { "*.ustx", "*.vsqx", "*.ust", "*.mid", "*.midi", "*.ufdata", "*.musicxml", "*.svp", "*.tssln", "*.ccs" },
         };
         public static FilePickerFileType USTX { get; } = new("USTX") {
             Patterns = new[] { "*.ustx" },
@@ -42,14 +42,32 @@ namespace OpenUtau.App {
         public static FilePickerFileType SVP { get; } = new("SVP") {
             Patterns = new[] { "*.svp" },
         };
+        public static FilePickerFileType TSSLN { get; } = new("TSSLN") {
+            Patterns = new[] { "*.tssln" },
+        };
+        public static FilePickerFileType CCS { get; } = new("CCS") {
+            Patterns = new[] { "*.ccs" },
+        };
         public static FilePickerFileType AudioFiles { get; } = new("Audio Files") {
             Patterns = new[] { "*.wav", "*.mp3", "*.ogg", "*.opus", "*.flac", "*.m4a" },
         };
         public static FilePickerFileType FontFiles { get; } = new("Font Files") {
             Patterns = new[] { "*.ttf", "*.otf" },
         };
+        public static FilePickerFileType ImageFiles { get; } = new("Image Files") {
+            Patterns = new[] { "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.gif", "*.webp" },
+        };
+        public static FilePickerFileType YamlFiles { get; } = new("YAML Files") {
+            Patterns = new[] { "*.yaml", "*.yml" },
+        };
+        public static FilePickerFileType PrefsJson { get; } = new("Preferences") {
+            Patterns = new[] { "prefs.json", "*.json" },
+        };
         public static FilePickerFileType WAV { get; } = new("WAV") {
             Patterns = new[] { "*.wav" },
+        };
+        public static FilePickerFileType MP4 { get; } = new("MP4 Video") {
+            Patterns = new[] { "*.mp4" },
         };
         public static FilePickerFileType ArchiveFiles { get; } = new("Archive File") {
             Patterns = new[] { "*.zip", "*.rar", "*.uar", "*.vogeon", "*.oudep" },
@@ -61,10 +79,10 @@ namespace OpenUtau.App {
             Patterns = new[] { "*.exe" },
         };
         public static FilePickerFileType APP { get; } = new("APP") {
-            AppleUniformTypeIdentifiers = new[] { 
-                "com.apple.application-bundle", 
+            AppleUniformTypeIdentifiers = new[] {
+                "com.apple.application-bundle",
                 "com.apple.package",
-                "public.executable" 
+                "public.executable"
             },
             Patterns = new[] { "*.app" },
         };
@@ -74,10 +92,10 @@ namespace OpenUtau.App {
         public static FilePickerFileType DS { get; } = new("DS") {
             Patterns = new[] { "*.ds" },
         };
-        public static FilePickerFileType ExpressionGraph { get; } = new("Expression Graph") {
+public static FilePickerFileType ExpressionGraph { get; } = new("Expression Graph") {
             Patterns = new[] { "*.ougraph" },
         };
-        public static FilePickerFileType OUDEP { get; } = new("OpenUtau dependency") {
+        public static FilePickerFileType OUDEP { get; } = new("UtauV dependency") {
             Patterns = new[] { "*.oudep" },
         };
         public static FilePickerFileType UnixExecutable { get; } = new("Executable") {
@@ -135,11 +153,11 @@ namespace OpenUtau.App {
                         panel.CanChooseDirectories = false;
                         panel.AllowsMultipleSelection = false;
                         panel.TreatsFilePackagesAsDirectories = false;
-                        
+
                         if (!string.IsNullOrEmpty(startLocation)) {
                             panel.DirectoryUrl = NSUrl.FromFilename(startLocation);
                         }
-                        
+
                         var result = panel.RunModal();
                         if (result == 1) {
                             tcs.SetResult(panel.Urls.FirstOrDefault()?.Path);

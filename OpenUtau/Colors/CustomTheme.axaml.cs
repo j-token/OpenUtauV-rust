@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Avalonia;
-using Avalonia.Controls;
 using Avalonia.Media;
 using OpenUtau.Core;
 using OpenUtau.Core.Util;
@@ -48,7 +47,12 @@ public class CustomTheme {
         foreach (var key in LocalThemes) Themes.Remove(key);
         LocalThemes.Clear();
         Directory.CreateDirectory(PathManager.Inst.ThemesPath);
-        foreach (var item in Directory.EnumerateFiles(PathManager.Inst.ThemesPath, "*.yaml")) {
+        foreach (var item in Directory.EnumerateFiles(PathManager.Inst.ThemesPath, "*.yaml", SearchOption.AllDirectories)) {
+            var fileName = Path.GetFileName(item);
+            if (string.Equals(fileName, PackageManager.OuthemeMetadataFile, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, PackageManager.OusthemeMetadataFile, StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
             try {
                 string baseName = Yaml.DefaultDeserializer.Deserialize<ThemeYaml>(File.ReadAllText(item, Encoding.UTF8)).Name;
                 string themeName = baseName;
@@ -69,8 +73,7 @@ public class CustomTheme {
         Load(themeName);
 
         if (Application.Current != null) {
-            Application.Current.Resources["IsDarkMode"] = Default.IsDarkMode;
-            Application.Current.Resources["ThemeTransparencyLevelHint"] = ParseTransparency(Default.Transparency);
+            Application.Current.Resources["IsDarkMode"] = Default.IsDarkMode; 
             SetResourceColor("BackgroundColor", Default.BackgroundColor);
             SetResourceColor("BackgroundColorPointerOver", Default.BackgroundColorPointerOver);
             SetResourceColor("BackgroundColorPressed", Default.BackgroundColorPressed);
@@ -112,49 +115,7 @@ public class CustomTheme {
             SetResourceColor("BlackKeyNameColor", Default.BlackKeyNameColor);
         }
     }
-    
-    private static readonly IReadOnlyList<WindowTransparencyLevel> NoneHint = new[] { WindowTransparencyLevel.None };
-    private static readonly IReadOnlyList<WindowTransparencyLevel> TransparentHint = new[] { WindowTransparencyLevel.Transparent };
-    private static readonly IReadOnlyList<WindowTransparencyLevel> BlurHint = new[] { WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent };
-    private static readonly IReadOnlyList<WindowTransparencyLevel> AcrylicHint = new[] { WindowTransparencyLevel.AcrylicBlur, WindowTransparencyLevel.Transparent };
-    private static readonly IReadOnlyList<WindowTransparencyLevel> MicaHint = new[] { WindowTransparencyLevel.Mica, WindowTransparencyLevel.Transparent };
 
-    public static IReadOnlyList<WindowTransparencyLevel> ParseTransparency(string? value) {
-        switch ((value ?? "").Trim().ToLowerInvariant()) {
-            case "transparent":
-                return TransparentHint;
-            case "":
-                if (HasTransparentColors(Default)) {
-                    return TransparentHint;
-                }
-                return NoneHint;
-            case "blur":
-                return BlurHint;
-            case "acrylicblur":
-                return AcrylicHint;
-            case "mica":
-                return MicaHint;
-            case "none":
-                return NoneHint;
-            default:
-                Log.Error($"Unknown TransparencyLevel \"{value}\" in {Default.Name} custom theme");
-                return TransparentHint;
-        }
-    }
-
-    private static bool HasTransparentColors(ThemeYaml theme) {
-        string[] colors = [
-            theme.BackgroundColor,
-            theme.TrackBackgroundAltColor,
-        ];
-        foreach (var c in colors) {
-            if (Color.TryParse(c, out var color) && color.A < 255) {
-                return true;
-            }
-        }
-        return false;
-    }
-    
     private static void SetResourceColor(string res, string colorStr) {
         if (Color.TryParse(colorStr, out var color)) {
             Application.Current!.Resources[res] = color;
@@ -168,7 +129,6 @@ public class CustomTheme {
         public string Name = "Custom YAML";
             
         public bool IsDarkMode = false;
-        public string Transparency = "Transparent";
         public string BackgroundColor = "#FFFFFF";
         public string BackgroundColorPointerOver = "#F0F0F0";
         public string BackgroundColorPressed = "#E0E0E0";
@@ -199,7 +159,7 @@ public class CustomTheme {
 
         public string WhiteKeyColorLeft = "Transparent";
         public string WhiteKeyColorRight = "Transparent";
-        public string WhiteKeyNameColor = "#FF347c";
+        public string WhiteKeyNameColor = "#FF347C";
             
         public string CenterKeyColorLeft = "#FFDDE6";
         public string CenterKeyColorRight = "#FFCEDC";
@@ -208,6 +168,11 @@ public class CustomTheme {
         public string BlackKeyColorLeft = "#FF71A3";
         public string BlackKeyColorRight = "#FF347C";
         public string BlackKeyNameColor = "#FFFFFF";
+
+        public string MainColorA = "#4EA6EA";
+        public string MainColorB = "#FF347C";
+        public bool IsDarkModeEasy = false;
+
     }
 }
 

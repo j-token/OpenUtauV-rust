@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -123,7 +123,6 @@ namespace OpenUtau.Core.Render {
             var oldCancellation = Interlocked.Exchange(ref cancellation, newCancellation);
             if (oldCancellation != null) {
                 oldCancellation.Cancel();
-                oldCancellation.Dispose();
             }
             double startMs = project.timeAxis.TickPosToMsPos(startTick);
             double endMs = endTick == -1 ? double.PositiveInfinity : project.timeAxis.TickPosToMsPos(endTick);
@@ -195,7 +194,7 @@ namespace OpenUtau.Core.Render {
                 RenderRequests(requests, newCancellation, playing: !wait, planner);
             });
             task.ContinueWith(task => {
-                if (task.IsFaulted && !wait) {
+                if (task.IsFaulted && !wait && !newCancellation.IsCancellationRequested) {
                     Log.Error(task.Exception.Flatten(), "Failed to render.");
                     PlaybackManager.Inst.StopPlayback();
                     var flatEx = task.Exception.Flatten();
@@ -230,7 +229,6 @@ namespace OpenUtau.Core.Render {
             var oldCancellation = Interlocked.Exchange(ref cancellation, newCancellation);
             if (oldCancellation != null) {
                 oldCancellation.Cancel();
-                oldCancellation.Dispose();
             }
             var trackMixes = new List<SlotMixSource>();
             var requests = PrepareRequests();
@@ -266,11 +264,14 @@ namespace OpenUtau.Core.Render {
             var oldCancellation = Interlocked.Exchange(ref cancellation, newCancellation);
             if (oldCancellation != null) {
                 oldCancellation.Cancel();
-                oldCancellation.Dispose();
             }
-            Task.Run(() => {
+            Task.Run(async () => {
                 try {
-                    Thread.Sleep(200);
+                    try {
+                        await Task.Delay(200, newCancellation.Token);
+                    } catch (OperationCanceledException) {
+                        return;
+                    }
                     if (newCancellation.Token.IsCancellationRequested) {
                         return;
                     }
@@ -300,8 +301,10 @@ namespace OpenUtau.Core.Render {
             }
             // Wait for each part's latest phrase build, outside the project
             // lock, so the pass renders the newest phrases.
+            var phraseDeadline = DateTime.UtcNow.AddSeconds(10);
             foreach (var part in parts) {
-                part.WaitPhraseSource(TimeSpan.FromSeconds(10));
+                var remaining = phraseDeadline - DateTime.UtcNow;
+                part.WaitPhraseSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
             }
             RenderPartRequest[] requests;
             lock (project) {
@@ -337,9 +340,10 @@ namespace OpenUtau.Core.Render {
             }
             var tuples = new List<(RenderPhrase phrase, double offsetMs, double estimatedLengthMs, RenderPartRequest request)>();
             foreach (var req in requests) {
-                // Account for first load, which has no RenderPhrases.
                 if (req.phrases.Length > 0) {
                     DocManager.Inst.PostOnUIThread(() => DocManager.Inst.ExecuteCmd(new RebuildPhraseBlocksNotification(req.part)));
+                    DocManager.Inst.ExecuteCmd(new PhraseRenderStateNotification(req.part, req.phrases[0].position,
+                        req.phrases[^1].end, false));
                 }
                 for (int i = 0; i < req.phrases.Length; ++i) {
                     tuples.Add((req.phrases[i], req.phraseOffsetMs[i], req.phraseEstimatedLengthMs[i], req));
@@ -354,7 +358,7 @@ namespace OpenUtau.Core.Render {
             } else if (focusPart != null || focusTick >= 0) {
                 tupleArray = OrderForPreRender(tupleArray);
             }
-            var progress = new Progress(tupleArray.Sum(t => t.phrase.phones.Length));
+            var progress = new Progress(tupleArray.Sum(t => t.phrase.phones.Length * XpbRenderPasses(t.phrase)));
             // Only full-project passes (pre-render / export) maintain the real-curve coverage
             // invariant. Partial playback passes must not trim curves outside their tick window.
             bool maintainCoverage = startTick == 0 && endTick == -1;
@@ -375,16 +379,37 @@ namespace OpenUtau.Core.Render {
                     : null;
 
                 bool useXsy = phrase.xsy != null && phrase.xsy.Any(x => x > 0);
-                if (!useXsy) {
+                bool useXpb = phrase.xpbBanks != null && phrase.xpbBanks.Length >= 2
+                    && phrase.xpbLowerBank != null && phrase.xpbRatio != null
+                    && phrase.xpbLowerBank.Length == phrase.xpbRatio.Length;
+                if (useXpb && !useXsy) {
+                    var xpbSamples = RenderXpb(phrase, progress, request.trackNo, cancellation);
+                    if (cancellation.IsCancellationRequested) {
+                        break;
+                    }
+                    if (xpbSamples != null) {
+                        planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, xpbSamples);
+                    } else {
+                        var task = phrase.renderer.Render(phrase, progress, request.trackNo, cancellation, true, renderEvents);
+                        task.Wait();
+                        if (cancellation.IsCancellationRequested) {
+                            break;
+                        }
+                        planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, task.Result.samples);
+                    }
+                } else if (!useXsy) {
                     var task = phrase.renderer.Render(phrase, progress, request.trackNo, cancellation, true, renderEvents);
                     task.Wait();
                     if (cancellation.IsCancellationRequested) {
                         break;
                     }
                     planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, task.Result.samples);
+                    task.Result.onAccepted?.Invoke();
                 } else {
                     string xsyKey = $"{phrase.hash:x16}|" +
                         string.Join(",", phrase.phones.Select(p => $"{p.oto2?.Set}:{p.oto2?.Alias}"));
+                    RenderResult? originalResult = null;
+                    RenderResult? variantResult = null;
                     if (!XsyBlendCache.TryGetValue(xsyKey, out var blended)) {
                         var taskA = phrase.renderer.Render(phrase, progress, request.trackNo, cancellation, true, renderEvents);
                         taskA.Wait();
@@ -392,6 +417,7 @@ namespace OpenUtau.Core.Render {
                             break;
                         }
                         float[] samplesA = taskA.Result.samples;
+                        originalResult = taskA.Result;
                         // The secondary render runs on a separate phrase with oto2
                         // substituted, so the live phrase is never mutated.
                         var variant = RenderPhrase.BuildXsyVariant(phrase);
@@ -401,6 +427,7 @@ namespace OpenUtau.Core.Render {
                             break;
                         }
                         float[] samplesB = taskB.Result.samples;
+                        variantResult = taskB.Result;
 
                         const int fftSize = 2048;
                         const int hopSize = 512;
@@ -410,7 +437,7 @@ namespace OpenUtau.Core.Render {
                         int pitchStart = phrase.position - phrase.leading;
                         for (int f = 0; f < frameCount; f++) {
                             double timeMs = phrase.positionMs - phrase.leadingMs
-                                + (double)(f * hopSize) / 44100.0 * 1000.0;
+                                + (double)(f * hopSize + fftSize / 2) / 44100.0 * 1000.0;
                             double tick = project.timeAxis.MsPosToTickPos(timeMs);
                             int curveIndex = (int)Math.Max(0, (tick - pitchStart) / 5);
                             if (phrase.xsy.Length > 0) {
@@ -425,7 +452,12 @@ namespace OpenUtau.Core.Render {
                         }
                         XsyBlendCache[xsyKey] = blended;
                     }
+                    if (cancellation.IsCancellationRequested) {
+                        break;
+                    }
                     planner.RegisterPcm(request.part, phrase.hash, tuple.offsetMs, tuple.estimatedLengthMs, 1, blended);
+                    originalResult?.onAccepted?.Invoke();
+                    variantResult?.onAccepted?.Invoke();
                 }
                 // Progressive waveform: coalesced to a ~10 Hz repaint rate.
                 WaveformRefresh.Request();
@@ -450,6 +482,104 @@ namespace OpenUtau.Core.Render {
             progress.Clear();
             // Immediate final refresh once the pass is done.
             DocManager.Inst.ExecuteCmd(new WaveformReadyNotification());
+        }
+
+        private float[] RenderXpb(RenderPhrase phrase, Progress progress, int trackNo,
+                CancellationTokenSource cancellation) {
+            var singer = phrase.singer as ClassicSinger;
+            if (singer == null || phrase.xpbBanks == null) {
+                return null;
+            }
+            int bankCount = phrase.xpbBanks.Length;
+            var used = new SortedSet<int>();
+            for (int i = 0; i < phrase.xpbLowerBank.Length; i++) {
+                int lower = Math.Clamp(phrase.xpbLowerBank[i], 0, bankCount - 1);
+                used.Add(lower);
+                if (phrase.xpbRatio[i] > 0f && lower + 1 < bankCount) {
+                    used.Add(lower + 1);
+                }
+            }
+            if (used.Count == 0) {
+                return null;
+            }
+            int minBank = used.Min;
+            int maxBank = used.Max;
+            string cacheKey = $"XPB|{phrase.hash:x16}|{minBank}-{maxBank}";
+            if (XsyBlendCache.TryGetValue(cacheKey, out var cached)) {
+                return cached;
+            }
+            var banks = new float[bankCount][];
+            for (int bank = minBank; bank <= maxBank; bank++) {
+                if (cancellation.IsCancellationRequested) {
+                    return null;
+                }
+                banks[bank] = RenderXpbBank(phrase, bank, progress, trackNo, cancellation);
+            }
+            if (banks.Skip(minBank).Take(maxBank - minBank + 1)
+                .Any(samples => samples == null)) {
+                return null;
+            }
+            int maxLength = banks.Where(samples => samples != null)
+                .Select(samples => samples.Length).DefaultIfEmpty().Max();
+            const int fftSize = 2048;
+            const int hopSize = 512;
+            int frameCount = maxLength <= fftSize
+                ? 1 : (maxLength - fftSize + hopSize - 1) / hopSize + 1;
+            var lowerPerFrame = new int[frameCount];
+            var ratioPerFrame = new float[frameCount];
+            var fundamentals = new float[frameCount];
+            int pitchStart = phrase.position - phrase.leading;
+            for (int frame = 0; frame < frameCount; frame++) {
+                double timeMs = phrase.positionMs - phrase.leadingMs
+                    + (double)(frame * hopSize + fftSize / 2) / 44100.0 * 1000.0;
+                double tick = project.timeAxis.MsPosToTickPos(timeMs);
+                int index = Math.Clamp(
+                    (int)Math.Round(Math.Max(0, (tick - pitchStart) / 5)),
+                    0, phrase.pitches.Length - 1);
+                lowerPerFrame[frame] = phrase.xpbLowerBank[
+                    Math.Min(index, phrase.xpbLowerBank.Length - 1)];
+                ratioPerFrame[frame] = phrase.xpbRatio[
+                    Math.Min(index, phrase.xpbRatio.Length - 1)];
+                fundamentals[frame] = 440f * MathF.Pow(
+                    2f, (phrase.pitches[index] / 100f - 69f) / 12f);
+            }
+            var blended = CrossSynthDSP.StftBlendLadder(
+                banks, lowerPerFrame, ratioPerFrame, fundamentals);
+            if (XsyBlendCache.Count > 1024) {
+                XsyBlendCache.Clear();
+            }
+            XsyBlendCache[cacheKey] = blended;
+            return blended;
+        }
+
+        private static int XpbRenderPasses(RenderPhrase phrase) {
+            bool active = phrase.xpbBanks != null && phrase.xpbBanks.Length >= 2
+                && phrase.xpbLowerBank != null && phrase.xpbRatio != null
+                && phrase.xpbLowerBank.Length == phrase.xpbRatio.Length;
+            if (!active || (phrase.xsy != null && phrase.xsy.Any(x => x > 0))) {
+                return 1;
+            }
+            int min = phrase.xpbBanks.Length;
+            int max = -1;
+            for (int i = 0; i < phrase.xpbLowerBank.Length; i++) {
+                int lower = Math.Clamp(phrase.xpbLowerBank[i], 0, phrase.xpbBanks.Length - 1);
+                min = Math.Min(min, lower);
+                max = Math.Max(max, lower + (phrase.xpbRatio[i] > 0f ? 1 : 0));
+            }
+            return max >= min ? max - min + 1 : 1;
+        }
+
+        private float[] RenderXpbBank(RenderPhrase phrase, int bankIndex,
+                Progress progress, int trackNo, CancellationTokenSource cancellation) {
+            var singer = phrase.singer as ClassicSinger;
+            if (singer == null) {
+                return null;
+            }
+            var variant = RenderPhrase.BuildXpbVariant(
+                phrase, singer, phrase.xpbBanks[bankIndex], bankIndex);
+            var task = phrase.renderer.Render(variant, progress, trackNo, cancellation, true);
+            task.Wait();
+            return cancellation.IsCancellationRequested ? null : task.Result?.samples;
         }
 
         private RealCurveUpdate[]? PublishRealCurveUpdates(UVoicePart part, RenderPhrase phrase) {

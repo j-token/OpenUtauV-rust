@@ -4,8 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:vm="using:OpenUtau.App.ViewModels"
              mc:Ignorable="d" d:DesignWidth="300" d:DesignHeight="104"
-             x:Class="OpenUtau.App.Controls.TrackHeader" Width="300" Height="104" TrackNo="{Binding TrackNo}"
-             x:DataType="vm:TrackHeaderViewModel">
+             x:Class="OpenUtau.App.Controls.TrackHeader" Width="300" Height="104" TrackNo="{Binding TrackNo}">
   <Design.DataContext>
     <vm:TrackHeaderViewModel/>
   </Design.DataContext>
@@ -37,23 +36,23 @@
         <Setter Property="Background" Value="{DynamicResource NeutralAccentBrushPointerOver}" />
       </Style>
     </Style>
-    <Style Selector="Slider.fader" x:DataType="vm:TrackHeaderViewModel">
-      <Setter Property="Foreground" Value="{Binding TrackColor.AccentColor}"/>
-
+    <Style Selector="Slider.fader">
+      <Setter Property="Foreground" Value="{Binding TrackAccentColor}"/>
+      
       <Style Selector="^:pointerover">
-        <Style Selector="^ /template/ Thumb">
-          <Setter Property="Background" Value="{Binding $parent[Slider].((vm:TrackHeaderViewModel)DataContext).TrackColor.AccentColorLight}"/>
-        </Style>
         <Style Selector="^ /template/ RepeatButton#PART_DecreaseButton">
-          <Setter Property="Background" Value="{Binding TrackColor.AccentColorLight}" />
+          <Setter Property="Background" Value="{Binding TrackAccentLightBrush}" />
+        </Style>
+        <Style Selector="^ /template/ Thumb">
+          <Setter Property="Background" Value="{Binding TrackAccentLightBrush}" />
         </Style>
       </Style>
       <Style Selector="^:pressed">
-        <Style Selector="^ /template/ Thumb">
-          <Setter Property="Background" Value="{Binding $parent[Slider].((vm:TrackHeaderViewModel)DataContext).TrackColor.AccentColorDark}"/>
-        </Style>
         <Style Selector="^ /template/ RepeatButton#PART_DecreaseButton">
-          <Setter Property="Background" Value="{Binding TrackColor.AccentColorDark}" />
+          <Setter Property="Background" Value="{Binding TrackAccentDarkBrush}" />
+        </Style>
+        <Style Selector="^ /template/ Thumb">
+          <Setter Property="Background" Value="{Binding TrackAccentDarkBrush}" />
         </Style>
       </Style>
     </Style>
@@ -61,7 +60,7 @@
       <Setter Property="Padding" Value="5"/>
       <Setter Property="MinHeight" Value="0"/>
     </Style>
-    <Style Selector="FlyoutPresenter.singerFlyout">
+<Style Selector="FlyoutPresenter.singerFlyout">
       <Setter Property="MaxWidth" Value="10000"/>
       <Setter Property="MaxHeight" Value="10000"/>
       <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}"/>
@@ -76,7 +75,7 @@
     <ContextMenu x:Key="RenderersMenuRes" Classes="context" Name="RenderersMenu" Placement="BottomEdgeAlignedLeft" 
                  HorizontalOffset="-3" ItemsSource="{Binding RenderersMenuItems}">
       <ContextMenu.Styles>
-        <Style Selector="MenuItem" x:DataType="vm:SingerMenuItemViewModel">
+        <Style Selector="MenuItem">
           <Setter Property="Header" Value="{Binding Header}"/>
           <Setter Property="Command" Value="{Binding Command}"/>
           <Setter Property="CommandParameter" Value="{Binding CommandParameter}"/>
@@ -87,11 +86,28 @@
     <ContextMenu x:Key="PhonemizersMenuRes" Classes="context" Name="PhonemizersMenu" Placement="BottomEdgeAlignedLeft" 
                  HorizontalOffset="-3" ItemsSource="{Binding PhonemizerMenuItems}">
       <ContextMenu.Styles>
-        <Style Selector="MenuItem" x:DataType="vm:SingerMenuItemViewModel">
+        <Style Selector="MenuItem">
           <Setter Property="Header" Value="{Binding Header}"/>
           <Setter Property="Command" Value="{Binding Command}"/>
           <Setter Property="CommandParameter" Value="{Binding CommandParameter}"/>
           <Setter Property="ItemsSource" Value="{Binding Items}"/>
+        </Style>
+      </ContextMenu.Styles>
+    </ContextMenu>
+    <ContextMenu x:Key="SingersMenuRes" Classes="context" Name="SingersMenu" Placement="BottomEdgeAlignedLeft" 
+                 HorizontalOffset="-3" ItemsSource="{Binding SingerMenuItems}">
+      <ContextMenu.Styles>
+        <Style Selector="MenuItem">
+          <Setter Property="Header" Value="{Binding HeaderObj}"/>
+          <Setter Property="Command" Value="{Binding Command}"/>
+          <Setter Property="CommandParameter" Value="{Binding CommandParameter}"/>
+          <Setter Property="ItemsSource" Value="{Binding Items}"/>
+          <Setter Property="Icon" Value="{Binding Icon}"/>
+          <Setter Property="ToolTip.Tip" Value="{Binding Location}"/>
+          <Setter Property="Height" Value="{Binding Height}"/>
+          <Setter Property="IsEnabled" Value="{Binding IsEnabled}"/>
+          <Setter Property="IsVisible" Value="{Binding IsVisible}"/>
+          <Setter Property="StaysOpenOnClick" Value="{Binding StaysOpenOnClick}"/>
         </Style>
       </ContextMenu.Styles>
     </ContextMenu>
@@ -103,10 +119,11 @@
              PointerMoved="MoveHandleMoved" PointerPressed="MoveHandlePressed" PointerReleased="MoveHandleReleased">
         <Border BorderThickness="0,0,1,1" VerticalAlignment="Top" CornerRadius="0,0,2,0"
                 BorderBrush="{DynamicResource NeutralAccentBrushSemi}" ClipToBounds="True" IsHitTestVisible="false">
-          <Image Height="{Binding AvatarHeight}" Source="{Binding Avatar}" Stretch="Uniform" VerticalAlignment="Top" ToolTip.Tip="{Binding Singer}"/>
+          <Image Height="{Binding AvatarHeight}" Source="{Binding Avatar}" Stretch="Uniform" VerticalAlignment="Top" ToolTip.Tip="{Binding Singer}"
+                 RenderOptions.BitmapInterpolationMode="HighQuality"/>
         </Border>
         <Border Background="{Binding TrackAccentColor}" Height="16" Width="22" CornerRadius="1,0,2,0"
-                HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="false">
+                HorizontalAlignment="Left" VerticalAlignment="Top">
           <TextBlock TextAlignment="Center" FontWeight="Bold"
                      Text="{Binding TrackNo}" Foreground="White" VerticalAlignment="Center" HorizontalAlignment="Center"/>
         </Border>
@@ -121,7 +138,7 @@
         <Button Name="SingerButton" Grid.Row="1" Grid.ColumnSpan="4" Classes="clear" Margin="1" Padding="2,0,0,0" Height="18" IsVisible="{Binding IsSingerVisible}"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
                 Content="{Binding Singer, TargetNullValue={StaticResource tracks.selectsinger}}" Click="SingerButtonClicked"
-                ContextRequested="SingerButtonContextRequested" ToolTip.Tip="{Binding Singer}"/>
+ContextRequested="SingerButtonContextRequested" ToolTip.Tip="{Binding Singer}" ContextMenu="{StaticResource SingersMenuRes}"/>
         <Button Grid.Row="2" Grid.ColumnSpan="4" Classes="clear" Margin="1" Padding="2,0,0,0" Height="18" IsVisible="{Binding IsPhonemizerVisible}"
                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
                 Content="{Binding PhonemizerTag}" Click="PhonemizerButtonClicked" ContextRequested="PhonemizerButtonContextRequested"
@@ -138,7 +155,7 @@
                 <Button Classes="clear" Margin="1" Height="18" IsVisible="{Binding !IsSingerVisible}"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
                         Content="{Binding Singer, TargetNullValue={StaticResource tracks.selectsinger}}" Click="SingerButtonClicked"
-                        ContextRequested="SingerButtonContextRequested" ToolTip.Tip="{Binding Singer}"/>
+                        ContextRequested="SingerButtonContextRequested" ToolTip.Tip="{Binding Singer}" ContextMenu="{StaticResource SingersMenuRes}"/>
                 <Button Classes="clear" Margin="1" Height="18" IsVisible="{Binding !IsPhonemizerVisible}"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Focusable="False"
                         Content="{Binding PhonemizerTag}" Click="PhonemizerButtonClicked" ContextRequested="PhonemizerButtonContextRequested"
@@ -203,6 +220,7 @@
             </Style>
           </Grid.Styles>
           <Slider Grid.Column="1" Name="VolumeSlider" HorizontalAlignment="Stretch" Classes="fader" Minimum="-24" Maximum="12" Value="{Binding Volume}"
+                  Foreground="{Binding TrackAccentColor}" PointerMoved="FaderPointerMoved" PointerReleased="FaderPointerReleased"
                   PointerPressed="VolumeFaderPointerPressed" ValueChanged="VolumeOrPanSliderValueChanged"
                   ContextRequested="VolumeFaderContextRequested" IsEnabled="{Binding !Muted}"/>
           <TextBlock Grid.Column="3" HorizontalAlignment="Stretch" Background="Transparent"
@@ -223,7 +241,7 @@
                   TextAlignment="Left" FontSize="9" FontFamily="monospace"
                   KeyDown="VolumeOrPanTextBoxKeyDown" LostFocus="VolumeOrPanTextBoxLostFocus"/>
           <Slider Grid.Column="5" Name="PanSlider" HorizontalAlignment="Stretch"
-                  Classes="fader" Minimum="-100" Maximum="100" Value="{Binding Pan}"
+                  Classes="fader" Minimum="-100" Maximum="100" Value="{Binding Pan}" Foreground="{Binding TrackAccentColor}" PointerMoved="FaderPointerMoved" PointerReleased="FaderPointerReleased"
                   PointerPressed="PanFaderPointerPressed" ValueChanged="VolumeOrPanSliderValueChanged"
                   ContextRequested="PanFaderContextRequested" IsEnabled="{Binding !Muted}"/>
           <TextBlock Grid.Column="7" HorizontalAlignment="Stretch" Background="Transparent"
@@ -258,6 +276,8 @@
           <MenuItem Classes="context" Header="{DynamicResource tracks.duplicate}" Command="{Binding Duplicate}"/>
           <MenuItem Classes="context" Header="{DynamicResource tracks.duplicatesettings}" Command="{Binding DuplicateSettings}"/>
           <MenuItem Classes="context" Header="{DynamicResource dialogs.voicecolorremapping}" Command="{Binding VoiceColorRemapping}"/>
+          <MenuItem Classes="context" Header="{DynamicResource tracks.standardizesettings}" Command="{Binding StandardizeSettings}"/>
+          <MenuItem Classes="context" Header="{DynamicResource tracks.rotateselectedtracksingers}" Command="{Binding RotateSelectedTrackSingers}"/>
           <Separator/>
           <MenuItem Classes="context" Header="{DynamicResource tracks.mixfx}" Command="{Binding OpenMixFxDialog}"/>
         </ContextMenu>

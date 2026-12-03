@@ -5,8 +5,11 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
+using Avalonia.Threading;
+using OpenUtau.App;
 using OpenUtau.Classic;
 using OpenUtau.Core;
+using OpenUtau.Core.Util;
 using ReactiveUI;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Disposables;
@@ -21,13 +24,7 @@ namespace OpenUtau.App.Views {
                 .Subscribe(_ => UpdateLogo())
                 .DisposeWith(disposable);
             this.Cursor = new Cursor(StandardCursorType.AppStarting);
-            // Screens are not populated yet when Opened fires on X11 and
-            // Wayland, so retry on activation changes until they are. This
-            // fires several times per launch (GetObservable also pushes the
-            // current value on subscribe), so Start() is guarded to run once.
-            this.GetObservable(Window.IsActiveProperty)
-                .Subscribe(_ => SplashWindow_Opened())
-                .DisposeWith(disposable);
+            this.Activated += SplashWindow_Opened;
         }
 
         private readonly MultipleDisposable disposable = new();
@@ -42,13 +39,40 @@ namespace OpenUtau.App.Views {
             disposable.Dispose();
         }
 
-        private void SplashWindow_Opened() {
+        private void SplashWindow_Opened(object? sender, EventArgs e) {
             if (started || (Screens.Primary == null && Screens.ScreenCount == 0)) {
                 return;
             }
             started = true;
+            CenterOnPrimaryScreen();
+            _ = Prepare();
+        }
 
+        private async Task Prepare() {
+            var migration = LegacyDataMigration.ForCurrent();
+            if (migration.IsNeeded()) {
+                await new LegacyDataMigrationDialog(migration).ShowDialog(this);
+            }
+            if (LayoutRepair.IsNeeded()) {
+                var dialog = new LayoutRepairDialog();
+                await dialog.ShowDialog(this);
+                if (dialog.Accepted && LayoutRepair.Schedule()) {
+                    Close();
+                    return;
+                }
+            }
             Start();
+        }
+
+        private void CenterOnPrimaryScreen() {
+            var screen = Screens.Primary;
+            if (screen == null) {
+                return;
+            }
+            var area = screen.WorkingArea;
+            var x = area.X + (area.Width - (int)Width) / 2;
+            var y = area.Y + (area.Height - (int)Height) / 2;
+            Position = new PixelPoint(Math.Max(0, x), Math.Max(0, y));
         }
 
         private void Start() {
@@ -56,12 +80,16 @@ namespace OpenUtau.App.Views {
             var mainScheduler = TaskScheduler.FromCurrentSynchronizationContext();
             Task.Run(() => {
                 Log.Information("Initializing OpenUtau.");
+                SetStatus("Loading tools...");
                 ToolsManager.Inst.Initialize();
-                // Before the singer search, so the warnings it raises can be published.
+                SetStatus("Initializing project manager...");
                 DocManager.Inst.Initialize(mainThread, mainScheduler);
                 DocManager.Inst.PostOnUIThread = action => Avalonia.Threading.Dispatcher.UIThread.Post(action);
+                // After the project manager, so the warnings the singer search raises can be published.
+                SetStatus("Loading singers...");
                 SingerManager.Inst.Initialize();
                 Log.Information("Initialized OpenUtau.");
+                SetStatus("Initializing audio engine...");
                 InitAudio();
             }).ContinueWith(t => {
                 if (t.IsFaulted) {
@@ -70,41 +98,47 @@ namespace OpenUtau.App.Views {
                     return;
                 }
                 if (App.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
+                    SetStatus("Opening main window...");
                     var mainWindow = new MainWindow();
                     mainWindow.Show();
                     desktop.MainWindow = mainWindow;
                     mainWindow.InitProject();
                     LoadingWindow.InitializeLoadingWindow();
                     Close();
+                    if (Preferences.FirstRun) {
+                        var welcomeDialog = new WelcomeDialog();
+                        _ = welcomeDialog.ShowDialog(mainWindow);
+                    }
                 }
             }, CancellationToken.None, TaskContinuationOptions.None, mainScheduler);
         }
 
+        private void SetStatus(string text) {
+            Dispatcher.UIThread.Post(() => {
+                StatusText.Text = text;
+            });
+        }
+
         private static void InitAudio() {
             Log.Information("Initializing audio.");
-            if (OS.IsWindows() && Core.Util.Preferences.Default.AudioBackEnd == 0) {
+            var backend = Core.Util.Preferences.Default.AudioBackEnd;
+            if (OS.IsWindows() && backend == 0) {
                 try {
                     PlaybackManager.Inst.AudioOutput = new NAudioOutput();
                 } catch (Exception e0) {
                     Log.Error(e0, "Failed to init NAudio");
                 }
+            } else if (backend == 2) {
+                try {
+                    PlaybackManager.Inst.AudioOutput = new Audio.SDL3AudioOutput();
+                } catch (Exception e2) {
+                    Log.Error(e2, "Failed to init SDL3 Audio");
+                }
             } else {
-                switch (Core.Util.Preferences.Default.AudioBackEnd) {
-                    case 0:
-                    case 1:
-                        try {
-                            PlaybackManager.Inst.AudioOutput = new Audio.MiniAudioOutput();
-                        } catch (Exception e1) {
-                            Log.Error(e1, "Failed to init MiniAudio");
-                        }
-                        break;
-                    case 2:
-                        try {
-                            PlaybackManager.Inst.AudioOutput = new Audio.SDL3AudioOutput();
-                        } catch (Exception e2) {
-                            Log.Error(e2, "Failed to init SDL3 Audio");
-                        }
-                        break;
+                try {
+                    PlaybackManager.Inst.AudioOutput = new Audio.MiniAudioOutput();
+                } catch (Exception e1) {
+                    Log.Error(e1, "Failed to init MiniAudio");
                 }
             }
             Log.Information("Initialized audio.");

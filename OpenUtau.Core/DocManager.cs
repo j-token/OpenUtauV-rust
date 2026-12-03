@@ -128,7 +128,13 @@ namespace OpenUtau.Core {
                 if (File.Exists(oldBuiltin)) {
                     File.Delete(oldBuiltin);
                 }
-                SearchPluginInternal(PathManager.Inst.PluginsPath, files);
+                if (Preferences.Default.LoadDeepFolderSinger) {
+                    SearchPluginInternal(PathManager.Inst.PluginsPath, files);
+                } else {
+                    if (!Directory.EnumerateFiles(PathManager.Inst.PluginsPath, "plugin.txt", SearchOption.TopDirectoryOnly).Any()) {
+                        files.AddRange(Directory.EnumerateFiles(PathManager.Inst.PluginsPath, "*.dll"));
+                    }
+                }
             } catch (Exception e) {
                 Log.Error(e, "Failed to search plugins.");
             }
@@ -139,7 +145,10 @@ namespace OpenUtau.Core {
                         Log.Information($"Skipping {file}");
                         continue;
                     }
-                    assembly = Assembly.LoadFile(file);
+                    // LoadFrom preserves the plugin directory as the probing
+                    // path, allowing dependencies such as System.Text.Json to
+                    // resolve for externally installed .NET 10 plugins.
+                    assembly = Assembly.LoadFrom(file);
                     foreach (var type in assembly.GetExportedTypes()) {
                         if (!type.IsAbstract && type.IsSubclassOf(typeof(Phonemizer))) {
                             PhonemizerFactory.Get(type);
@@ -249,43 +258,63 @@ namespace OpenUtau.Core {
                 Log.Error(e, "Save backup failed.");
             }
         }
-        
-        /// <returns>Returns translatable key for progress bar, or empty string.</returns>
-        public string AutoSave() {
+
+        private static readonly string[] recoverySuffixes = { "-autosave", "-backup" };
+
+        private static AutosaveMode getAutosaveMode() {
+            return Enum.TryParse(Preferences.Default.Autosave, out AutosaveMode mode)
+                ? mode
+                : AutosaveMode.BackupFile;
+        }
+
+        private string getAutosavePath() {
+            if (string.IsNullOrEmpty(Project.FilePath)) {
+                Directory.CreateDirectory(PathManager.Inst.BackupsPath);
+                return Path.Join(PathManager.Inst.BackupsPath, "Untitled-autosave.ustx");
+            }
+            string dir = Path.GetDirectoryName(Project.FilePath);
+            string filename = Path.GetFileNameWithoutExtension(Project.FilePath);
+            switch (getAutosaveMode()) {
+                case AutosaveMode.BackupsFolder:
+                    Directory.CreateDirectory(PathManager.Inst.BackupsPath);
+                    return Path.Join(PathManager.Inst.BackupsPath, filename + "-autosave.ustx");
+                case AutosaveMode.SaveInPlace:
+                    return Project.FilePath;
+                case AutosaveMode.OverwriteAutosaveFile:
+                    if (recoverySuffixes.Any(suffix =>
+                            filename.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))) {
+                        return Project.FilePath;
+                    }
+                    return Path.Join(dir, filename + "-autosave.ustx");
+                default:
+                    return Path.Join(dir, filename + "-autosave.ustx");
+            }
+        }
+
+        public void AutoSave() {
             if (Project == null) {
-                return string.Empty;
+                return;
+            }
+            if (getAutosaveMode() == AutosaveMode.Off) {
+                return;
             }
             if (undoQueue.LastOrDefault() == autosavedPoint) {
                 Log.Information("Autosave skipped.");
-                return string.Empty;
+                return;
             }
             try {
-                bool untitled = string.IsNullOrEmpty(Project.FilePath);
-                if (untitled) {
-                    Directory.CreateDirectory(PathManager.Inst.BackupsPath);
-                }
-                string dir = untitled
-                    ? PathManager.Inst.BackupsPath
-                    : Path.GetDirectoryName(Project.FilePath);
-                string filename = untitled
-                    ? "Untitled"
-                    : Path.GetFileNameWithoutExtension(Project.FilePath);
-
-                if (filename.EndsWith("-autosave")) {
-                    Log.Information("Editing autosave file, not autosaving.");
-                    return "errors.failed.autosave.isautosavefile";
-                }
-
-                string backup = Path.Join(dir, filename + "-autosave.ustx");
+                string backup = getAutosavePath();
                 Log.Information($"Autosave {backup}.");
                 Format.Ustx.AutoSave(backup, Project);
                 Log.Information($"Autosaved {backup}.");
                 autosavedPoint = undoQueue.LastOrDefault();
+                if (backup == Project.FilePath) {
+                    savedPoint = autosavedPoint;
+                    Project.Saved = true;
+                }
             } catch (Exception e) {
                 Log.Error(e, "Autosave failed.");
-                return string.Empty;
             }
-            return string.Empty;
         }
 
         // Every validate path: rebuild derived data, release unused singers,
@@ -293,9 +322,13 @@ namespace OpenUtau.Core {
         private void ValidateAndRefresh() {
             // A full validate covers anything pending.
             pendingValidate = null;
-            Project.ValidateFull();
-            SingerManager.Inst.ReleaseSingersNotInUse(Project);
+            ValidateAndRelease(new ValidateOptions());
             RenderView.Inst.InvalidateAll();
+        }
+
+        private void ValidateAndRelease(ValidateOptions options) {
+            Project.Validate(options);
+            SingerManager.Inst.ReleaseSingersNotInUse(Project);
         }
 
         public void ExecuteCmd(UCommand cmd) {
@@ -304,7 +337,9 @@ namespace OpenUtau.Core {
                 return;
             }
             if (mainThread != Thread.CurrentThread) {
-                if (!(cmd is ProgressBarNotification or PhraseRenderStateNotification)) {
+                if (!(cmd is ProgressBarNotification or PhraseRenderStateNotification
+                    or RealCurvesUpdatedNotification or RealCurveCoverageNotification
+                    or RebuildPhraseBlocksNotification or PartRenderedNotification)) {
                     Log.Warning($"{cmd} not on main thread");
                 }
                 PostOnUIThread(() => ExecuteCmd(cmd));
@@ -382,7 +417,7 @@ namespace OpenUtau.Core {
                 }
                 Publish(cmd);
                 if (!cmd.Silent) {
-                    Log.Information($"Publish notification {cmd}");
+                    Log.Information("Publish notification {Command}", cmd);
                 }
                 return;
             }
@@ -434,7 +469,7 @@ namespace OpenUtau.Core {
         /// </summary>
         void QueueValidate(ValidateOptions options) {
             if (RequestFrame == null) {
-                Project.Validate(options);
+                ValidateAndRelease(options);
                 return;
             }
             if (pendingValidate is ValidateOptions pending) {
@@ -449,7 +484,7 @@ namespace OpenUtau.Core {
         public void FlushValidation() {
             if (pendingValidate is ValidateOptions options) {
                 pendingValidate = null;
-                Project.Validate(options);
+                ValidateAndRelease(options);
             }
         }
 
@@ -550,7 +585,7 @@ namespace OpenUtau.Core {
                     Publish(cmd);
                 }
                 if (validateOptions != null) {
-                    Project.Validate(validateOptions.Value);
+                    ValidateAndRelease(validateOptions.Value);
                     if (preRender) {
                         ExecuteCmd(new PreRenderNotification());
                     }
@@ -666,7 +701,7 @@ namespace OpenUtau.Core {
 
         private void Publish(UCommand cmd, bool isUndo = false) {
             lock (lockObj) {
-                foreach (var sub in subscribers) {
+                foreach (var sub in subscribers.ToArray()) {
                     sub.OnNext(cmd, isUndo);
                 }
             }

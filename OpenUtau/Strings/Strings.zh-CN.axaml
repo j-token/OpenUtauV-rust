@@ -69,6 +69,7 @@
   <system:String x:Key="command.vibrato.edit">编辑颤音</system:String>
 
   <system:String x:Key="context.note.clearcache">清除当前乐句的缓存</system:String>
+  <system:String x:Key="context.note.reroll">重绘（保留固定区）</system:String>
   <system:String x:Key="context.note.copy">复制音符</system:String>
   <system:String x:Key="context.note.delete">删除音符</system:String>
   <system:String x:Key="context.note.merge">合并音符</system:String>
@@ -243,7 +244,7 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="errors.diffsinger.downloadvocoder1">载入声码器时错误 </system:String>
   <system:String x:Key="errors.diffsinger.downloadvocoder2">. 请从以下位置下载声码器： </system:String>
   <system:String x:Key="errors.editing.autopitch.unsupported">当前声库不支持生成音高线。请使用 Diffsinger 或 Enunu 声库。</system:String>
-  <system:String x:Key="errors.encryptedarchive">不支持加密压缩包。请从 工具 > 使用偏好 > 路径 中打开歌手 文件夹，并手动将压缩包解压到此位置。</system:String>
+  <system:String x:Key="errors.encryptedarchive">不支持加密压缩包。请从 工具 &gt; 使用偏好 &gt; 路径 中打开歌手 文件夹，并手动将压缩包解压到此位置。</system:String>
   <system:String x:Key="errors.expression.abbrlong">缩写长度必须在 1 到 4 字符之间</system:String>
   <system:String x:Key="errors.expression.abbrset">必须设置缩写</system:String>
   <system:String x:Key="errors.expression.abbrunique">缩写必须唯一</system:String>
@@ -285,10 +286,10 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="exesetup.installing">即将安装“{0}”…</system:String>
   <system:String x:Key="exesetup.linux">在 Linux 上使用 exe 格式的 Resamplers 或 Wavtools: 
 1. 从 {0} 下载 wine
-2. 在 使用偏好... > 高级 > Wine 路径 设置 wine 所在的位置</system:String>
+2. 在 使用偏好... &gt; 高级 &gt; Wine 路径 设置 wine 所在的位置</system:String>
   <system:String x:Key="exesetup.mac">在 MacOS 上使用 exe 格式的 Resamplers 或 Wavtools: 
 1. 使用下面的命令安装 wine
-2. 在 使用偏好... > 高级 > Wine 路径 设置 wine 所在的位置</system:String>
+2. 在 使用偏好... &gt; 高级 &gt; Wine 路径 设置 wine 所在的位置</system:String>
   <system:String x:Key="exesetup.resampler">作为 resampler 安装</system:String>
   <system:String x:Key="exesetup.title">安装 exe 文件</system:String>
   <system:String x:Key="exesetup.wavtool">作为 wavtool 安装</system:String>
@@ -696,6 +697,9 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="pianoroll.snapdiv">网格精度</system:String>
   <system:String x:Key="pianoroll.toggle.expressions">查看表情 (L)</system:String>
   <system:String x:Key="pianoroll.toggle.finalpitch">显示最终音高线 (R)</system:String>
+  <!--<system:String x:Key="pianoroll.toggle.hidepianoroll">Hide Piano Roll</system:String>-->
+  <!--<system:String x:Key="pianoroll.toggle.livepitch.fast">Live Pitch (Fast): auto-regenerate DiffSinger pitch after edits (fastest)</system:String>-->
+  <!--<system:String x:Key="pianoroll.toggle.livepitch.normal">Live Pitch (Normal): auto-regenerate DiffSinger pitch after edits</system:String>-->
   <system:String x:Key="pianoroll.toggle.hidepianoroll">隐藏钢琴卷帘</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.fast">实时音高调整（快）：编辑后自动重新生成 DiffSinger 音高（最快）</system:String>
   <system:String x:Key="pianoroll.toggle.livepitch.normal">实时音高（普通）：编辑后自动重新生成 DiffSinger 音高</system:String>
@@ -873,6 +877,9 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="prefs.rendering.diffsingerstepspitch">针对于 Pitch 的 DiffSinger 渲染步骤</system:String>
   <system:String x:Key="prefs.rendering.diffsingerstepsvariance">针对于 Variance 的 DiffSinger 渲染步骤</system:String>
   <system:String x:Key="prefs.rendering.diffsingervariancelocalpitchpatch">DiffSinger 编辑音高时保留未编辑区域演唱细节</system:String>
+  <system:String x:Key="prefs.rendering.diffsingertakelock">保留上一次渲染中未编辑的部分（固定笔刷）</system:String>
+  <system:String x:Key="pianoroll.tool.takelock">固定笔刷：拖动固定，右键取消固定</system:String>
+  <!--<system:String x:Key="prefs.rendering.gamebackend">GAME Inference Backend</system:String>-->
   <system:String x:Key="prefs.rendering.gamebackend">GAME 推理后端</system:String>
   <system:String x:Key="prefs.rendering.mergephrases">乐句合并间隔（秒）</system:String>
   <!--<system:String x:Key="prefs.rendering.onnxgpu">GPU</system:String>-->
@@ -903,7 +910,7 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="singererror.aliasstartwithspace">别名以空格开头或结束。</system:String>
   <system:String x:Key="singererror.bitdepth">音频文件的位深度不是16比特。</system:String>
   <system:String x:Key="singererror.consonantoutofduration">辅音超出了音频文件的持续时间。</system:String>
-  <system:String x:Key="singererror.consonantshort">辅音必须>=0。</system:String>
+  <system:String x:Key="singererror.consonantshort">辅音必须&gt;=0。</system:String>
   <system:String x:Key="singererror.cutoffconsonant">结束必须在辅音的右侧。</system:String>
   <system:String x:Key="singererror.cutoffoutofduration">结束超出了音频文件的持续时间。</system:String>
   <system:String x:Key="singererror.cutoffoverlap">结束必须在重叠的右侧。</system:String>
@@ -916,10 +923,10 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="singererror.invalidoto">非法的oto格式。</system:String>
   <system:String x:Key="singererror.mono">音频文件不是单声道的。</system:String>
   <system:String x:Key="singererror.offsetoutofduration">开始超出了音频文件的持续时间。</system:String>
-  <system:String x:Key="singererror.offsetshort">开始必须>=0。</system:String>
+  <system:String x:Key="singererror.offsetshort">开始必须&gt;=0。</system:String>
   <system:String x:Key="singererror.overlapoutofduration">重叠超出了音频文件的持续时间。</system:String>
   <system:String x:Key="singererror.preutteroutofduration">前发音超出了音频文件的持续时间。</system:String>
-  <system:String x:Key="singererror.preuttershort">前发音必须>=0。</system:String>
+  <system:String x:Key="singererror.preuttershort">前发音必须&gt;=0。</system:String>
   <system:String x:Key="singererror.samplerate">音频文件的采样率不是44100Hz。</system:String>
   <system:String x:Key="singererror.soundmissing">音频文件缺失</system:String>
   <system:String x:Key="singererror.soundnotopened">无法打开音频文件。</system:String>
@@ -1104,6 +1111,40 @@ OpenUtau 是一个开源项目, 旨在为 UTAU 用户社区提供现代的用户
   <system:String x:Key="welcome.recent">最近</system:String>
   <system:String x:Key="welcome.start">开始</system:String>
   <system:String x:Key="welcome.template">模板</system:String>
+<system:String x:Key="dialogs.messagebox.cancel">取消</system:String>
+  <system:String x:Key="dialogs.messagebox.no">否</system:String>
+  <system:String x:Key="dialogs.messagebox.ok">好</system:String>
+  <system:String x:Key="dialogs.messagebox.yes">是</system:String>
+  <system:String x:Key="exps.apply">应用</system:String>
+  <system:String x:Key="lyrics.apply">应用</system:String>
+  <system:String x:Key="lyrics.cancel">取消</system:String>
+  <system:String x:Key="lyrics.max">最多</system:String>
+  <system:String x:Key="lyrics.reset">重置</system:String>
+  <system:String x:Key="notedefaults.preset.remove">删除</system:String>
+  <system:String x:Key="notedefaults.preset.save">保存</system:String>
+  <system:String x:Key="noteproperty.apply">应用</system:String>
+  <system:String x:Key="noteproperty.cancel">取消</system:String>
+  <system:String x:Key="pianoroll.tool.drawlinepitch">直线音高工具 (Shift + 4)
+    鼠标左键绘制音高线
+    鼠标右键擦除音高线
+    按住 Ctrl 选择
+    按住 Alt 平滑
+  </system:String>
+  <system:String x:Key="pianoroll.tool.overwritepitch">覆盖音高线工具 (Ctrl + 4)
+    鼠标左键绘制音高线（覆盖颤音和mod+）
+    鼠标右键擦除音高线
+    按住 Ctrl 选择
+    按住 Alt 平滑
+  </system:String>
+  <system:String x:Key="prefs.off">关</system:String>
+  <system:String x:Key="prefs.on">开</system:String>
+  <system:String x:Key="prefs.paths.reset">清除</system:String>
+  <system:String x:Key="prefs.paths.select">选择</system:String>
+  <system:String x:Key="prefs.penplus">默认使用笔（增强）工具</system:String>
+  <system:String x:Key="prefs.rendering.diffsingerpitchlocalretaking">DiffSinger 音高局部重录</system:String>
+  <system:String x:Key="singers.subbanks.cancel">取消</system:String>
+  <system:String x:Key="singers.subbanks.reset">重置</system:String>
+  <system:String x:Key="singers.subbanks.save">保存</system:String>
 
   <system:String x:Key="yamleditor.default">默认值: {0}</system:String>
   <system:String x:Key="yamleditor.discarded">{0} 存在错误，无法保存。您对其所做的更改已被丢弃。</system:String>

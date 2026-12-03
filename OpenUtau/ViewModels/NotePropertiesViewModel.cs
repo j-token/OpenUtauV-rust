@@ -2,16 +2,22 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Reactive.Linq;
+using static ReactiveUI.Primitives.SubscribeExtensions;
+using System.Text;
 using Avalonia.Media;
+using OpenUtau.Classic;
+using OpenUtau.Classic.Flags;
 using OpenUtau.Core;
 using OpenUtau.Core.Format;
+using OpenUtau.Core.Render;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using ReactiveUI;
 using ReactiveUI.SourceGenerators;
+using ReactiveUI.Primitives;
 using SharpCompress;
 using OpenUtau.Api;
-using ReactiveUI.Primitives;
 
 namespace OpenUtau.App.ViewModels {
     public partial class NotePropertiesViewModel : ViewModelBase, ICmdSubscriber {
@@ -32,6 +38,10 @@ namespace OpenUtau.App.ViewModels {
         [Reactive] public partial float VibratoShift { get; set; }
         [Reactive] public partial float VibratoDrift { get; set; }
         [Reactive] public partial float VibratoVolLink { get; set; }
+        [Reactive] public partial float VariationDepth { get; set; }
+        [Reactive] public partial float PitchVariationDepth { get; set; }
+        [Reactive] public partial float VariationFrequency { get; set; }
+        [Reactive] public partial int VariationSeed { get; set; }
         [Reactive] public partial float AutoVibratoNoteLength { get; set; }
         [Reactive] public partial bool AutoVibratoToggle { get; set; }
         [Reactive] public partial bool IsNoteSelected { get; set; } = false;
@@ -43,12 +53,12 @@ namespace OpenUtau.App.ViewModels {
                 string? targetId = PhonemizerOverride;
                 bool isDefault = string.IsNullOrEmpty(targetId);
                 if (isDefault) {
-                    if (Part == null || Part.trackNo < 0 || Part.trackNo >= DocManager.Inst.Project.tracks.Count) return "Default";
+                    if (Part == null || Part.trackNo >= DocManager.Inst.Project.tracks.Count) return "Default";
                     var track = DocManager.Inst.Project.tracks[Part.trackNo];
                     string trackId = track.Phonemizer.Id ?? string.Empty;
                     return $"Default ({GetPhonemizerDisplayName(trackId)})";
                 }
-                var factory = OpenUtau.Api.PhonemizerFactory.GetAll().FirstOrDefault(f =>
+var factory = OpenUtau.Api.PhonemizerFactory.GetAll().FirstOrDefault(f =>
                     f.name == targetId || f.Id == targetId || f.type.Name == targetId);
                 if (factory != null) {
                     string displayName = !string.IsNullOrEmpty(factory.tag) ? factory.tag : factory.language;
@@ -90,7 +100,7 @@ namespace OpenUtau.App.ViewModels {
             PortamentoPresets = new ObservableCollection<NotePresets.PortamentoPreset>(NotePresets.Default.PortamentoPresets);
             VibratoPresets = new ObservableCollection<NotePresets.VibratoPreset>(NotePresets.Default.VibratoPresets);
 
-            SubscribeExtensions.Subscribe(this.WhenAnyValue(vm => vm.ApplyPortamentoPreset)
+SubscribeExtensions.Subscribe(this.WhenAnyValue(vm => vm.ApplyPortamentoPreset)
                     .OfType<NotePresets.PortamentoPreset>(), portamentoPreset => {
                         if (portamentoPreset != null) {
                             DocManager.Inst.StartUndoGroup("command.pitch.editpoint");
@@ -100,33 +110,38 @@ namespace OpenUtau.App.ViewModels {
                             DocManager.Inst.EndUndoGroup();
                         }
                     });
-            SubscribeExtensions.Subscribe(this.WhenAnyValue(vm => vm.ApplyVibratoPreset)
-                    .OfType<NotePresets.VibratoPreset>(), vibratoPreset => {
-                        if (vibratoPreset != null) {
-                            DocManager.Inst.StartUndoGroup("command.vibrato.edit");
-                            PanelControlPressed = true;
-                            SetNoteParams("VibratoLength", Math.Max(0, Math.Min(100, vibratoPreset.VibratoLength)));
-                            SetNoteParams("VibratoPeriod", Math.Max(5, Math.Min(500, vibratoPreset.VibratoPeriod)));
-                            SetNoteParams("VibratoDepth", Math.Max(5, Math.Min(200, vibratoPreset.VibratoDepth)));
-                            SetNoteParams("VibratoIn", Math.Max(0, Math.Min(100, vibratoPreset.VibratoIn)));
-                            SetNoteParams("VibratoOut", Math.Max(0, Math.Min(100, vibratoPreset.VibratoOut)));
-                            SetNoteParams("VibratoShift", Math.Max(0, Math.Min(100, vibratoPreset.VibratoShift)));
-                            SetNoteParams("VibratoDrift", Math.Max(-100, Math.Min(100, vibratoPreset.VibratoDrift)));
-                            SetNoteParams("VibratoVolLink", Math.Max(0, Math.Min(100, vibratoPreset.VibratoVolLink)));
-                            PanelControlPressed = false;
-                            DocManager.Inst.EndUndoGroup();
-                        }
-                    });
-            SubscribeExtensions.Subscribe(this.WhenAnyValue(vm => vm.PitchCurveShape)
-                    .WhereNotNull(), shape => {
-                        if (shape >= 0) {
-                            DocManager.Inst.StartUndoGroup("command.pitch.editpoint");
-                            PanelControlPressed = true;
-                            SetNoteParams("PitchCurveShape", shape);
-                            PanelControlPressed = false;
-                            DocManager.Inst.EndUndoGroup();
-                        }
-                    });
+            this.WhenAnyValue(vm => vm.ApplyVibratoPreset)
+                .Where(x => x != null).Select(x => x!)
+                .Subscribe(vibratoPreset => {
+                    if (vibratoPreset != null) {
+                        DocManager.Inst.StartUndoGroup("command.vibrato.edit");
+                        PanelControlPressed = true;
+                        SetNoteParams("VibratoLength", Math.Max(0, Math.Min(100, vibratoPreset.VibratoLength)));
+                        SetNoteParams("VibratoPeriod", Math.Max(5, Math.Min(500, vibratoPreset.VibratoPeriod)));
+                        SetNoteParams("VibratoDepth", Math.Max(5, Math.Min(200, vibratoPreset.VibratoDepth)));
+                        SetNoteParams("VibratoIn", Math.Max(0, Math.Min(100, vibratoPreset.VibratoIn)));
+                        SetNoteParams("VibratoOut", Math.Max(0, Math.Min(100, vibratoPreset.VibratoOut)));
+                        SetNoteParams("VibratoShift", Math.Max(0, Math.Min(100, vibratoPreset.VibratoShift)));
+                        SetNoteParams("VibratoDrift", Math.Max(-100, Math.Min(100, vibratoPreset.VibratoDrift)));
+                        SetNoteParams("VibratoVolLink", Math.Max(0, Math.Min(100, vibratoPreset.VibratoVolLink)));
+                        SetNoteParams("VariationDepth", Math.Max(0, Math.Min(2, vibratoPreset.VibratoVariation)));
+                        SetNoteParams("PitchVariationDepth", Math.Max(0, Math.Min(2, vibratoPreset.VibratoPitchVariation)));
+                        SetNoteParams("VariationFrequency", Math.Max(0.1, Math.Min(8, vibratoPreset.VibratoVariationFreq)));
+                        SetNoteParams("VariationSeed", vibratoPreset.VibratoVariationSeed);
+                        PanelControlPressed = false;
+                        DocManager.Inst.EndUndoGroup();
+                    }
+                });
+            this.WhenAnyValue(vm => vm.PitchCurveShape)
+                .Subscribe(shape => {
+                    if (shape >= 0) {
+                        DocManager.Inst.StartUndoGroup("command.pitch.editpoint");
+                        PanelControlPressed = true;
+                        SetNoteParams("PitchCurveShape", shape);
+                        PanelControlPressed = false;
+                        DocManager.Inst.EndUndoGroup();
+                    }
+                });
             SelectPhonemizerCommand = ReactiveCommand.Create<string?>(name => {
                 DocManager.Inst.StartUndoGroup("command.property.edit");
                 PanelControlPressed = true;
@@ -135,20 +150,21 @@ namespace OpenUtau.App.ViewModels {
                 DocManager.Inst.EndUndoGroup();
             });
 
-            SubscribeExtensions.Subscribe(MessageBus.Current.Listen<NotesSelectionEvent>(), e => {
-                if (PanelControlPressed) {
-                    PanelControlPressed = false;
-                    DocManager.Inst.EndUndoGroup();
-                }
-                NoteLoading = true;
+            MessageBus.Current.Listen<NotesSelectionEvent>()
+                .Subscribe(e => {
+                    if (PanelControlPressed) {
+                        PanelControlPressed = false;
+                        DocManager.Inst.EndUndoGroup();
+                    }
+                    NoteLoading = true;
 
-                selectedNotes.Clear();
-                selectedNotes.UnionWith(e.selectedNotes);
-                selectedNotes.UnionWith(e.tempSelectedNotes);
-                OnSelectNotes();
+                    selectedNotes.Clear();
+                    selectedNotes.UnionWith(e.selectedNotes);
+                    selectedNotes.UnionWith(e.tempSelectedNotes);
+                    OnSelectNotes();
 
-                NoteLoading = false;
-            });
+                    NoteLoading = false;
+                });
 
             DocManager.Inst.AddSubscriber(this);
         }
@@ -163,7 +179,7 @@ namespace OpenUtau.App.ViewModels {
             if (selectedNotes.Count > 0) {
                 IsNoteSelected = true;
                 var note = selectedNotes.First();
-                IsPhonemizerEnabled = !note.lyric.StartsWith("+");
+                IsPhonemizerEnabled = !note.lyric.StartsWith("+"); 
                 if (!IsPhonemizerEnabled) {
                     PhonemizerOverride = ThemeManager.GetString("noteproperty.parent.phonemizer");
                 } else {
@@ -190,6 +206,10 @@ namespace OpenUtau.App.ViewModels {
                 VibratoShift = note.vibrato.shift;
                 VibratoDrift = note.vibrato.drift;
                 VibratoVolLink = note.vibrato.volLink;
+                VariationDepth = note.vibrato.variation;
+                PitchVariationDepth = note.vibrato.pitchVariation;
+                VariationFrequency = note.vibrato.variationFreq;
+                VariationSeed = note.vibrato.variationSeed;
             } else {
                 IsNoteSelected = false;
                 Lyric = string.Empty;
@@ -208,6 +228,10 @@ namespace OpenUtau.App.ViewModels {
                 VibratoShift = NotePresets.Default.DefaultVibrato.VibratoShift;
                 VibratoDrift = NotePresets.Default.DefaultVibrato.VibratoDrift;
                 VibratoVolLink = NotePresets.Default.DefaultVibrato.VibratoVolLink;
+                VariationDepth = NotePresets.Default.DefaultVibrato.VibratoVariation;
+                PitchVariationDepth = NotePresets.Default.DefaultVibrato.VibratoPitchVariation;
+                VariationFrequency = NotePresets.Default.DefaultVibrato.VibratoVariationFreq;
+                VariationSeed = NotePresets.Default.DefaultVibrato.VibratoVariationSeed;
             }
             AutoVibratoNoteLength = NotePresets.Default.AutoVibratoNoteDuration;
             AutoVibratoToggle = NotePresets.Default.AutoVibratoToggle;
@@ -218,7 +242,6 @@ namespace OpenUtau.App.ViewModels {
         public void LoadPart(UPart? part) {
             Expressions.Clear();
             if (part != null && part is UVoicePart) {
-                if (part.trackNo < 0) return;
                 this.Part = part as UVoicePart;
                 var track = DocManager.Inst.Project.tracks[part.trackNo];
                 foreach (var descriptor in track.GetSupportedExps(DocManager.Inst.Project)) {
@@ -233,6 +256,10 @@ namespace OpenUtau.App.ViewModels {
                         Expressions.Add(viewModel);
                     }
                 }
+                if (track.RendererSettings.renderer == Renderers.CLASSIC) {
+                    var viewModel = new NotePropertyExpViewModel(this); // FlagBox
+                    Expressions.Add(viewModel);
+                }
                 AttachExpressions();
                 RefreshPhonemizers();
             } else {
@@ -242,7 +269,7 @@ namespace OpenUtau.App.ViewModels {
 
         private string GetPhonemizerDisplayName(string? targetId) {
             if (string.IsNullOrEmpty(targetId)) return "Default";
-            var factory = OpenUtau.Api.PhonemizerFactory.GetAll().FirstOrDefault(f =>
+var factory = OpenUtau.Api.PhonemizerFactory.GetAll().FirstOrDefault(f =>
                 f.name == targetId || f.Id == targetId || f.type.Name == targetId);
 
             if (factory == null) return targetId;
@@ -305,9 +332,21 @@ namespace OpenUtau.App.ViewModels {
             if (Expressions.Count > 0) {
                 if (selectedNotes.Count > 0) {
                     var note = selectedNotes.First();
-
                     foreach (NotePropertyExpViewModel exp in Expressions) {
                         exp.IsNoteSelected = true;
+
+                        if (exp.IsFlagBox) {
+                            var phoneme = Part?.phonemes.FirstOrDefault(phoneme => phoneme.Parent == note);
+                            if (phoneme != null) {
+                                exp.FlagValue = string.Empty; // Assign a different value just in case the text box is empty
+                                exp.FlagValue = GetFlagText(phoneme);
+                            } else {
+                                exp.FlagValue = string.Empty;
+                            }
+                            exp.Warning = string.Empty;
+                            continue;
+                        }
+
                         var phonemeExpression = note.phonemeExpressions.FirstOrDefault(e => e.abbr == exp.abbr && e.index == 0);
                         if (phonemeExpression != null) {
                             if (exp.IsNumerical) {
@@ -318,6 +357,7 @@ namespace OpenUtau.App.ViewModels {
                             exp.HasValue = true;
                         } else {
                             if (exp.IsNumerical) {
+                                exp.Value = exp.defaultValue + 1; // Assign a different value just in case the text box is empty
                                 exp.Value = exp.defaultValue;
                             } else if (exp.IsOptions) {
                                 exp.SelectedOption = (int)exp.defaultValue;
@@ -335,13 +375,39 @@ namespace OpenUtau.App.ViewModels {
                         exp.IsNoteSelected = false;
                         exp.HasValue = false;
                         if (exp.IsNumerical) {
+                            exp.Value = exp.defaultValue + 1;
                             exp.Value = exp.defaultValue;
                         } else if (exp.IsOptions) {
                             exp.SelectedOption = (int)exp.defaultValue;
+                        } else if (exp.IsFlagBox) {
+                            exp.FlagValue = string.Empty;
+                            exp.Warning = string.Empty;
                         }
                     }
                 }
             }
+        }
+
+        private string GetFlagText(UPhoneme phoneme) {
+            if (Part == null) {
+                return string.Empty;
+            }
+            var track = DocManager.Inst.Project.tracks[Part.trackNo];
+            if (track.RendererSettings.renderer != Renderers.CLASSIC) {
+                return string.Empty;
+            }
+
+            var resampler = ToolsManager.Inst.GetResampler(Renderers.CLASSIC);
+            var flags = phoneme.GetResamplerFlags(DocManager.Inst.Project, track)
+                .Where(flag => flag.Item3 != null && resampler.SupportsFlag(flag.Item3));
+            var builder = new StringBuilder();
+            foreach (var flag in flags) {
+                builder.Append(flag.Item1);
+                if (flag.Item2.HasValue) {
+                    builder.Append(flag.Item2.Value);
+                }
+            }
+            return builder.ToString();
         }
 
         #region ICmdSubscriber
@@ -404,6 +470,22 @@ namespace OpenUtau.App.ViewModels {
                         VibratoVolLink = note.vibrato.volLink;
                         this.RaisePropertyChanged(nameof(VibratoVolLink));
                     }
+                    if (cmd is VibratoVariationDepthCommand || cmd is SetVibratoCommand) {
+                        VariationDepth = note.vibrato.variation;
+                        this.RaisePropertyChanged(nameof(VariationDepth));
+                    }
+                    if (cmd is VibratoPitchVariationCommand || cmd is SetVibratoCommand) {
+                        PitchVariationDepth = note.vibrato.pitchVariation;
+                        this.RaisePropertyChanged(nameof(PitchVariationDepth));
+                    }
+                    if (cmd is VibratoVariationFrequencyCommand || cmd is SetVibratoCommand) {
+                        VariationFrequency = note.vibrato.variationFreq;
+                        this.RaisePropertyChanged(nameof(VariationFrequency));
+                    }
+                    if (cmd is VibratoVariationSeedCommand || cmd is SetVibratoCommand) {
+                        VariationSeed = note.vibrato.variationSeed;
+                        this.RaisePropertyChanged(nameof(VariationSeed));
+                    }
                 } else if (cmd is ChangeNotePhonemizerCommand) {
                     PhonemizerOverride = note.PhonemizerOverride ?? "";
                     if (Part != null) {
@@ -427,7 +509,7 @@ namespace OpenUtau.App.ViewModels {
             } else if (cmd is NotePresetChangedNotification) {
                 PortamentoPresets = new ObservableCollection<NotePresets.PortamentoPreset>(NotePresets.Default.PortamentoPresets);
                 VibratoPresets = new ObservableCollection<NotePresets.VibratoPreset>(NotePresets.Default.VibratoPresets);
-            }
+            }             
         }
         #endregion
 
@@ -645,6 +727,46 @@ namespace OpenUtau.App.ViewModels {
                     foreach (UNote note in selectedNotes) {
                         DocManager.Inst.ExecuteCmd(new VibratoVolumeLinkCommand(Part, note, value));
                     }
+                } else if (tag == "VariationDepth") {
+                    float value;
+                    if (obj != null && (obj is float f || float.TryParse(obj.ToString(), out f)) && f >= 0 && f <= 4) {
+                        value = f;
+                    } else {
+                        value = NotePresets.Default.DefaultVibrato.VibratoVariation;
+                    }
+                    foreach (UNote note in selectedNotes) {
+                        DocManager.Inst.ExecuteCmd(new VibratoVariationDepthCommand(Part, note, value));
+                    }
+                } else if (tag == "PitchVariationDepth") {
+                    float value;
+                    if (obj != null && (obj is float f || float.TryParse(obj.ToString(), out f)) && f >= 0 && f <= 4) {
+                        value = f;
+                    } else {
+                        value = NotePresets.Default.DefaultVibrato.VibratoPitchVariation;
+                    }
+                    foreach (UNote note in selectedNotes) {
+                        DocManager.Inst.ExecuteCmd(new VibratoPitchVariationCommand(Part, note, value));
+                    }
+                } else if (tag == "VariationFrequency") {
+                    float value;
+                    if (obj != null && (obj is float f || float.TryParse(obj.ToString(), out f)) && f >= 0.1 && f <= 8) {
+                        value = f;
+                    } else {
+                        value = NotePresets.Default.DefaultVibrato.VibratoVariationFreq;
+                    }
+                    foreach (UNote note in selectedNotes) {
+                        DocManager.Inst.ExecuteCmd(new VibratoVariationFrequencyCommand(Part, note, value));
+                    }
+                } else if (tag == "VariationSeed") {
+                    int value;
+                    if (obj != null && (obj is int i || int.TryParse(obj.ToString(), out i))) {
+                        value = i;
+                    } else {
+                        value = NotePresets.Default.DefaultVibrato.VibratoVariationSeed;
+                    }
+                    foreach (UNote note in selectedNotes) {
+                        DocManager.Inst.ExecuteCmd(new VibratoVariationSeedCommand(Part, note, value));
+                    }
                 }
             }
         }
@@ -674,6 +796,14 @@ namespace OpenUtau.App.ViewModels {
                 DocManager.Inst.EndUndoGroup();
             }
         }
+        public void SetVibratoVariationSeed(int newSeed) {
+            if(Part != null && selectedNotes.Count > 0) {
+                DocManager.Inst.StartUndoGroup("command.vibrato.edit");
+                UNote first = selectedNotes.First();
+                DocManager.Inst.ExecuteCmd(new VibratoVariationSeedCommand(Part, first, newSeed));
+                DocManager.Inst.EndUndoGroup();
+            }
+        }
         public void SetNumericalExpressionsChanges(string abbr, float? value) {
             if (AllowNoteEdit && Part != null && selectedNotes.Count > 0) {
                 var track = DocManager.Inst.Project.tracks[Part.trackNo];
@@ -691,6 +821,61 @@ namespace OpenUtau.App.ViewModels {
                 }
                 DocManager.Inst.StartUndoGroup("command.exp.edit");
                 DocManager.Inst.ExecuteCmd(new SetNotesSameExpressionCommand(DocManager.Inst.Project, track, Part, selectedNotes, abbr, value));
+                DocManager.Inst.EndUndoGroup();
+            }
+        }
+        public void SetFlagFromText(string? text, out string? warning) {
+            warning = null;
+            if (AllowNoteEdit && Part != null && selectedNotes.Count > 0) {
+                var dict = new Dictionary<string, float>();
+                if (!string.IsNullOrWhiteSpace(text)) {
+                    var parser = new UstFlagParser();
+                    foreach (UstFlag flag in parser.Parse(text)) {
+                        dict.Add(flag.Key, flag.Value);
+                    }
+                }
+
+                var track = DocManager.Inst.Project.tracks[Part.trackNo];
+                DocManager.Inst.StartUndoGroup("command.property.edit");
+                foreach (var descriptor in track.GetSupportedExps(DocManager.Inst.Project)
+                    .Where(d => d.isFlag && d.type == UExpressionType.Numerical)) {
+                        if (dict.TryGetValue(descriptor.flag, out float value)) {
+                            dict.Remove(descriptor.flag);
+                            if (value != descriptor.CustomDefaultValue) {
+                                value = float.Clamp(value, descriptor.min, descriptor.max);
+                                DocManager.Inst.ExecuteCmd(new SetNotesSameExpressionCommand(DocManager.Inst.Project, track, Part, selectedNotes, descriptor.abbr, value));
+                            } else {
+                                DocManager.Inst.ExecuteCmd(new SetNotesSameExpressionCommand(DocManager.Inst.Project, track, Part, selectedNotes, descriptor.abbr, null));
+                            }
+                        } else {
+                            DocManager.Inst.ExecuteCmd(new SetNotesSameExpressionCommand(DocManager.Inst.Project, track, Part, selectedNotes, descriptor.abbr, null));
+                        }
+                }
+                foreach (var descriptor in track.GetSupportedExps(DocManager.Inst.Project)
+                    .Where(d => d.isFlag && d.type == UExpressionType.Options)) {
+                        bool find = false;
+                        for (int i = 0; i < descriptor.options.Length; i++) {
+                            string option = descriptor.options[i];
+                            var flag = dict.FirstOrDefault(flag => option == $"{flag.Key}{flag.Value}" || option == $"{flag.Key}");
+                            if (!string.IsNullOrEmpty(flag.Key)) {
+                                dict.Remove(flag.Key);
+                                find = true;
+                                if (i != descriptor.CustomDefaultValue) {
+                                    DocManager.Inst.ExecuteCmd(new SetNotesSameExpressionCommand(DocManager.Inst.Project, track, Part, selectedNotes, descriptor.abbr, i));
+                                } else {
+                                    DocManager.Inst.ExecuteCmd(new SetNotesSameExpressionCommand(DocManager.Inst.Project, track, Part, selectedNotes, descriptor.abbr, null));
+                                }
+                                break;
+                            }
+                        }
+                        if (!find) {
+                            DocManager.Inst.ExecuteCmd(new SetNotesSameExpressionCommand(DocManager.Inst.Project, track, Part, selectedNotes, descriptor.abbr, null));
+                        }
+                }
+                if (dict.Count > 0) {
+                    ThemeManager.TryGetString("errors.failed.parseflag", out string str);
+                    warning = string.Format(str, string.Join(", ", dict.Keys));
+                }
                 DocManager.Inst.EndUndoGroup();
             }
         }
@@ -739,7 +924,7 @@ namespace OpenUtau.App.ViewModels {
             if (string.IsNullOrEmpty(name)) {
                 return;
             }
-            NotePresets.Default.VibratoPresets.Add(new NotePresets.VibratoPreset(name, VibratoLength, VibratoPeriod, VibratoDepth, VibratoIn, VibratoOut, VibratoShift, VibratoDrift, VibratoVolLink));
+            NotePresets.Default.VibratoPresets.Add(new NotePresets.VibratoPreset(name, VibratoLength, VibratoPeriod, VibratoDepth, VibratoIn, VibratoOut, VibratoShift, VibratoDrift, VibratoVolLink, VariationDepth, PitchVariationDepth, VariationFrequency, VariationSeed));
             NotePresets.Save();
             VibratoPresets = new ObservableCollection<NotePresets.VibratoPreset>(NotePresets.Default.VibratoPresets);
         }
@@ -757,6 +942,7 @@ namespace OpenUtau.App.ViewModels {
         public string Name { get; set; }
         public bool IsNumerical { get; set; } = false;
         public bool IsOptions { get; set; } = false;
+        public bool IsFlagBox { get; set; } = false;
         public float Min { get; set; }
         public float Max { get; set; }
         public ObservableCollection<string> Options { get; set; } = new ObservableCollection<string>();
@@ -765,10 +951,12 @@ namespace OpenUtau.App.ViewModels {
 
         [Reactive] public partial bool IsNoteSelected { get; set; } = false;
         [Reactive] public partial float Value { get; set; }
+        [Reactive] public partial string FlagValue { get; set; } = string.Empty;
         [Reactive] public partial int SelectedOption { get; set; }
         [Reactive] public partial bool DropDownOpen { get; set; }
         [Reactive] public partial bool HasValue { get; set; } = false;
         [Reactive] public partial FontWeight NameFontWeight { get; set; }
+        [Reactive] public partial string Warning { get; set; } = string.Empty;
 
         private NotePropertiesViewModel parentViewmodel;
 
@@ -792,20 +980,31 @@ namespace OpenUtau.App.ViewModels {
             parentViewmodel = parent;
 
             if (IsOptions) {
-                SubscribeExtensions.Subscribe(this.WhenAnyValue(vm => vm.SelectedOption), value => {
-                    if (value >= 0 && DropDownOpen) {
-                        parentViewmodel.SetOptionalExpressionsChanges(abbr, value);
-                    }
-                });
+                this.WhenAnyValue(vm => vm.SelectedOption)
+                    .Subscribe(value => {
+                        if (value >= 0 && DropDownOpen) {
+                            parentViewmodel.SetOptionalExpressionsChanges(abbr, value);
+                        }
+                    });
             }
 
-            SubscribeExtensions.Subscribe(this.WhenAnyValue(vm => vm.HasValue), value => {
-                if (value) {
-                    NameFontWeight = FontWeight.Bold;
-                } else {
-                    NameFontWeight = FontWeight.Normal;
-                }
-            });
+            this.WhenAnyValue(vm => vm.HasValue)
+                .Subscribe(value => {
+                    if (value) {
+                        NameFontWeight = FontWeight.Bold;
+                    } else {
+                        NameFontWeight = FontWeight.Normal;
+                    }
+                });
+        }
+        // Flag text box
+        public NotePropertyExpViewModel(NotePropertiesViewModel parent) {
+            Name = "Flags";
+            defaultValue = 0;
+            abbr = string.Empty;
+            IsFlagBox = true;
+            parentViewmodel = parent;
+            NameFontWeight = FontWeight.Normal;
         }
 
         public void SetNumericalExpressions(object? obj) {
@@ -817,7 +1016,11 @@ namespace OpenUtau.App.ViewModels {
                 value = f;
             }
             parentViewmodel.SetNumericalExpressionsChanges(abbr, value);
-            this.RaisePropertyChanged(nameof(Value));
+        }
+
+        public void SetFlagFromText(string? text) {
+            parentViewmodel.SetFlagFromText(text, out string? warning);
+            Warning = warning ?? string.Empty;
         }
 
         public override string ToString() {

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -283,7 +283,6 @@ namespace OpenUtau.Core {
         // boundary even when looping is disabled.
         private int playbackRangeStartTick = 0;
         private int playbackRangeEndTick = -1;
-        // Tick where the current playback must end, -1 when unbounded (empty project).
         private int playbackEndTick = -1;
         private PlaybackMix playbackMix;
         private bool loopProjectOnPlaybackEnd;
@@ -346,6 +345,9 @@ namespace OpenUtau.Core {
         }
 
         public void PlayTone(double freq) {
+            if (!Core.Util.Preferences.Default.PlayTone) {
+                return;
+            }
             toneGenerator.StartTone(freq);
 
             // If nothing is playing, start editing mix
@@ -402,10 +404,13 @@ namespace OpenUtau.Core {
                     // Explicit bounds are used for one-shot previews such as Alt+Space
                     // on selected notes; they must not fall through to project looping.
                     loopProjectOnPlaybackEnd = endTick == -1;
+                    int playbackEndTick = endTick == -1
+                        ? DocManager.Inst.Project.EndTick
+                        : endTick;
                     Play(
                         DocManager.Inst.Project,
                         tick: tick == -1 ? DocManager.Inst.playPosTick : tick,
-                        endTick: endTick,
+                        endTick: playbackEndTick,
                         trackNo: trackNo);
                 }
             }
@@ -421,6 +426,7 @@ namespace OpenUtau.Core {
                 // session this resume is reading from. It runs when playback stops.
                 return;
             }
+            playbackEndTick = endTick;
             AudioOutput.Stop();
             StartingToPlay = true;
             PlayingMaster = true;
@@ -447,6 +453,7 @@ namespace OpenUtau.Core {
             PlayingMaster = false;
             metronomeEngine.Stop();
             playbackRangeEndTick = -1;
+            playbackEndTick = -1;
             loopProjectOnPlaybackEnd = false;
         }
 
@@ -533,7 +540,10 @@ namespace OpenUtau.Core {
                     return;
                 }
                 if (loopProjectOnPlaybackEnd && DocManager.Inst.Project.EndTick > 0) {
-                    Play(DocManager.Inst.Project, tick: 0);
+                    Play(
+                        DocManager.Inst.Project,
+                        tick: 0,
+                        endTick: DocManager.Inst.Project.EndTick);
                     return;
                 }
             }

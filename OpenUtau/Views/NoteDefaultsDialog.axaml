@@ -5,7 +5,6 @@
         xmlns:vm="using:OpenUtau.App.ViewModels"
         xmlns:c="using:OpenUtau.Controls"
         mc:Ignorable="d" d:DesignWidth="600" d:DesignHeight="560"
-        x:DataType="vm:NoteDefaultsViewModel"
         x:Class="OpenUtau.App.Views.NoteDefaultsDialog"
         Icon="/Assets/open-utau.ico"
         Title="{DynamicResource pianoroll.menu.notedefaults}"
@@ -14,7 +13,7 @@
   <Window.Resources>
     <vm:CultureNameConverter x:Key="cultureNameConverter"/>
   </Window.Resources>
-  <Grid Margin="{Binding $parent[Window].WindowDecorationMargin}">
+  <Grid Margin="{Binding $parent.WindowDecorationMargin}">
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Visible">
       <StackPanel Margin="5">
           <HeaderedContentControl Classes="groupbox" Header="{DynamicResource notedefaults.lyric}">
@@ -129,6 +128,29 @@
                     <c:FloatEditor Grid.Column="2" Value="{Binding CurrentVibratoVolLink}" />
                     <Slider Grid.Column="4" Classes="fader" Value="{Binding CurrentVibratoVolLink}" Minimum="-100" Maximum="100"
                     TickPlacement="BottomRight" TickFrequency="0.1" IsSnapToTickEnabled="true" />
+                  </Grid>
+                  <Grid ColumnDefinitions="180,20,50,20,*">
+                    <Label Content="{DynamicResource notedefaults.vibrato.variationdepth}"/>
+                    <TextBox Grid.Column="2" Text="{Binding CurrentVibratoVariation, Mode=OneWay}" Tag="CurrentVibratoVariation"/>
+                    <Slider Grid.Column="4" Classes="fader" Value="{Binding CurrentVibratoVariation}" Minimum="0" Maximum="2"
+                            TickPlacement="BottomRight" TickFrequency="0.1" IsSnapToTickEnabled="true"
+                            Tag="CurrentVibratoVariation"
+                            ToolTip.Tip="{DynamicResource notedefaults.vibrato.variationdepth.tooltip}"/>
+                  </Grid>
+                  <Grid ColumnDefinitions="180,20,50,20,*">
+                    <Label Content="{DynamicResource notedefaults.vibrato.pitchvariationdepth}"/>
+                    <TextBox Grid.Column="2" Text="{Binding CurrentVibratoPitchVariation, Mode=OneWay}" Tag="CurrentVibratoPitchVariation"/>
+                    <Slider Grid.Column="4" Classes="fader" Value="{Binding CurrentVibratoPitchVariation}" Minimum="0" Maximum="2"
+                            TickPlacement="BottomRight" TickFrequency="0.1" IsSnapToTickEnabled="true"
+                            Tag="CurrentVibratoPitchVariation"
+                            ToolTip.Tip="{DynamicResource notedefaults.vibrato.pitchvariationdepth.tooltip}"/>
+                  </Grid>
+                  <Grid ColumnDefinitions="180,20,50,20,*">
+                    <Label Content="{DynamicResource notedefaults.vibrato.variationfreq}"/>
+                    <TextBox Grid.Column="2" Text="{Binding CurrentVibratoVariationFreq, Mode=OneWay}" Tag="CurrentVibratoVariationFreq"/>
+                    <Slider Grid.Column="4" Classes="fader" Value="{Binding CurrentVibratoVariationFreq}" Minimum="0.1" Maximum="8"
+                            TickPlacement="BottomRight" TickFrequency="0.1" IsSnapToTickEnabled="true"
+                            Tag="CurrentVibratoVariationFreq"/>
                   </Grid>
                   <Grid ColumnDefinitions="173,20,*">
                     <Label Content="{DynamicResource notedefaults.vibrato.autotoggle}"/>

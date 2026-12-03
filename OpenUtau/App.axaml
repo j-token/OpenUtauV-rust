@@ -1,12 +1,16 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="using:OpenUtau.App"
-             x:Class="OpenUtau.App.App" Name="OpenUtau">
+             x:Class="OpenUtau.App.App" Name="UtauV">
   <Application.DataTemplates>
     <local:ViewLocator/>
   </Application.DataTemplates>
   <Application.Resources>
     <ResourceDictionary>
+      <CornerRadius x:Key="ButtonCornerRadius">0</CornerRadius>
+      <CornerRadius x:Key="UiCornerRadius">0</CornerRadius>
+      <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
+      <CornerRadius x:Key="OverlayCornerRadius">0</CornerRadius>
       <ResourceInclude x:Key="strings-en-US" Source="/Strings/Strings.axaml"/>
       <ResourceInclude x:Key="strings-de-DE" Source="/Strings/Strings.de-DE.axaml"/>
       <ResourceInclude x:Key="strings-es-ES" Source="/Strings/Strings.es-ES.axaml"/>
@@ -29,8 +33,15 @@
       <ResourceInclude x:Key="strings-uk-UA" Source="/Strings/Strings.uk-UA.axaml"/>
       <ResourceInclude x:Key="themes-dark" Source="/Colors/DarkTheme.axaml"/>
       <ResourceInclude x:Key="themes-light" Source="/Colors/LightTheme.axaml"/>
+      <ResourceInclude x:Key="themes-dark-new" Source="/Colors/DarkNewTheme.axaml"/>
+      <ResourceInclude x:Key="themes-synthv" Source="/Colors/SynthVTheme.axaml"/>
+      <ResourceInclude x:Key="themes-neapolitan" Source="/Colors/NeapolitanTheme.axaml"/>
+      <ResourceInclude x:Key="themes-teal" Source="/Colors/TealTheme.axaml"/>
+      <ResourceInclude x:Key="themes-light-breeze" Source="/Colors/LightBreezeTheme.axaml"/>
+      <ResourceInclude x:Key="themes-graphite" Source="/Colors/GraphiteTheme.axaml"/>
+      <ResourceInclude x:Key="themes-ice" Source="/Colors/IceTheme.axaml"/>
+      <ResourceInclude x:Key="themes-silver" Source="/Colors/SilverTheme.axaml"/>
       <ResourceInclude x:Key="themes-custom" Source="/Colors/CustomTheme.axaml"/>
-      <x:Double x:Key="UiScale">1.0</x:Double>
       <ResourceDictionary.MergedDictionaries>
         <ResourceInclude Source="/Colors/Brushes.axaml"/>
       </ResourceDictionary.MergedDictionaries>

@@ -214,12 +214,18 @@ namespace OpenUtau.Core {
         }
 
         public double MsPosToNonExactTickPos(double ms) {
+            if (tempoSegments.Count == 0) {
+                return 0;
+            }
             var segment = TempoSegmentAtMsPos(ms);
             double tickPos = segment.tickPos + (ms - segment.msPos) * segment.ticksPerMs;
             return tickPos;
         }
 
         public int MsPosToTickPos(double ms) {
+            if (tempoSegments.Count == 0) {
+                return 0;
+            }
             var segment = TempoSegmentAtMsPos(ms);
             double tickPos = segment.tickPos + (ms - segment.msPos) * segment.ticksPerMs;
             if (!double.IsFinite(tickPos)) {
@@ -274,7 +280,7 @@ namespace OpenUtau.Core {
         }
 
         public UTempo[] TemposBetweenTicks(int start, int end) {
-            // A loop rather than LINQ: phrase snapshots call this twice for every phoneme.
+// A loop rather than LINQ: phrase snapshots call this twice for every phoneme.
             var list = new List<UTempo>(1);
             foreach (var tempo in tempoSegments) {
                 if (start < tempo.tickEnd && tempo.tickPos < end) {

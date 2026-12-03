@@ -180,7 +180,6 @@ namespace OpenUtau.Core.Ustx {
             }
             return merged.Values.ToList();
         }
-
         /// <summary>
         /// Returns a copy of the points with every point in [clearMinX, clearMaxX] removed and the given points inserted.
         /// An inserted point overwrites any point at the same tick. The input lists are not modified.

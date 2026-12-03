@@ -13,6 +13,7 @@ namespace OpenUtau.Core.Util {
 
     public static class Preferences {
         public static SerializablePreferences Default { get; private set; }
+        public static bool FirstRun { get; private set; }
 
         static Preferences() {
             Load();
@@ -20,9 +21,12 @@ namespace OpenUtau.Core.Util {
 
         public static void Save() {
             try {
-                File.WriteAllText(PathManager.Inst.PrefsFilePath,
+                var prefsPath = PathManager.Inst.PrefsFilePath;
+                var tmpPath = prefsPath + ".tmp";
+                File.WriteAllText(tmpPath,
                     Json.Serialize(Default, Json.WriteIndentedOptions),
                     Encoding.UTF8);
+                File.Move(tmpPath, prefsPath, true);
             } catch (Exception e) {
                 Log.Error(e, "Failed to save prefs.");
             }
@@ -33,7 +37,10 @@ namespace OpenUtau.Core.Util {
             try
             {
                 string exePath = Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName);
-                string shippedPrefsPath = Path.Combine(exePath, "prefs-default.json");
+                string shippedPrefsPath = Path.Combine(PathManager.Inst.RootPath, "prefs-default.json");
+                if (!File.Exists(shippedPrefsPath)) {
+                    shippedPrefsPath = Path.Combine(exePath, "prefs-default.json");
+                }
                 if (File.Exists(shippedPrefsPath)) {
                     var shippedPrefs = Json.Deserialize<SerializablePreferences>(
                         File.ReadAllText(shippedPrefsPath, Encoding.UTF8));
@@ -44,6 +51,17 @@ namespace OpenUtau.Core.Util {
             } catch(Exception e){
                 Log.Error(e, "failed to load prefs-default.json");
             }
+            Save();
+        }
+
+        public static void ImportFrom(string prefsFilePath) {
+            var imported = Json.Deserialize<SerializablePreferences>(
+                File.ReadAllText(prefsFilePath, Encoding.UTF8));
+            if (imported == null) {
+                throw new InvalidDataException("Invalid preferences file.");
+            }
+            Default = imported;
+            FirstRun = false;
             Save();
         }
 
@@ -120,7 +138,6 @@ namespace OpenUtau.Core.Util {
                     if (Default.DefaultRenderer == "Classic") Default.DefaultRenderer = Renderers.CLASSIC;
                     if (!Renderers.getRendererOptions().Contains(Default.DefaultRenderer)) Default.DefaultRenderer = string.Empty;
                     if (!Onnx.getRunnerOptions().Contains(Default.OnnxRunner)) Default.OnnxRunner = string.Empty;
-                    if (OS.IsWindows()) Default.WinePath = string.Empty;
                     if (Default.Theme != null) {
                         Default.ThemeName = Default.Theme switch {
                             1 => "Dark",
@@ -134,9 +151,7 @@ namespace OpenUtau.Core.Util {
                             true => 1
                         };
                         Default.PreferPortAudio = null;
-                    }
-                    if (Default.UiScale < 0.75 || Default.UiScale > 2.0) {
-                        Default.UiScale = 1.0;
+                        Save();
                     }
                     Default.MigrateRealTimePitchMode();
                     Default.RecentSingers = Default.RecentSingers?
@@ -148,6 +163,7 @@ namespace OpenUtau.Core.Util {
                         .ToList()
                         ?? new List<string>();
                 } else {
+                    FirstRun = true;
                     Reset();
                 }
             } catch (Exception e) {
@@ -176,17 +192,29 @@ namespace OpenUtau.Core.Util {
             public int? PlaybackDeviceIndex;
             public bool ShowPrefs = true;
             public bool ShowTips = true;
-            public string ThemeName = "Light";
+            public string ThemeName = "Graphite";
             public string UiFontPath = string.Empty;
             public string UiFontFamily = string.Empty;
             public bool UseUiFontForNotes = false;
+            public string PianoRollBackgroundImage = string.Empty;
+            public double PianoRollBackgroundOpacity = 0.5;
+            public string NoteFontFamily = string.Empty;
+            public double ButtonCornerRadius = 0;
+            public double NoteCornerRadius = 2;
+            public double NoteOpacity = 1;
+            public double NoteHighlightThickness = 1;
+            public double UiCornerRadius = 0;
             public int DegreeStyle;
             public bool UseTrackColor = false;
+            public bool UseTrackColorInPianoRoll = false;
+            public double TrackColorOpacity = 1;
+            public bool UseCustomSingerTheme = true;
             public bool ClearCacheOnQuit = false;
             public bool PreRender = true;
             public int NumRenderThreads = 2;
             public string DefaultRenderer = string.Empty;
             public int WorldlineR = 0;
+            public bool ExtendEndingPhonemes = false;
             public string OnnxRunner = string.Empty;
             public int OnnxGpu = 0;
             public float MergePhrasesSec = 0;
@@ -201,7 +229,18 @@ namespace OpenUtau.Core.Util {
             public int DiffSingerStepsPitch = 10;
             public bool DiffSingerTensorCache = true;
             public bool DiffSingerVarianceLocalPitchPatch = false;
+            /// <summary>
+            /// Keep the last accepted acoustic take and re-sample only the frames a
+            /// change actually touched. Off by default: the global re-roll some users
+            /// rely on when A/B-ing a phrase is the existing behavior.
+            /// </summary>
+            public bool DiffSingerTakeLock = false;
             public bool DiffSingerLangCodeHide = false;
+            public bool DiffSingerAutoSP = false;
+            public int DiffSingerAutoSPMs = 40;
+            public bool DiffSingerLocalRetaking = false;
+            public bool DiffSingerShowRenderPhraseBoundaries = false;
+            public bool ShowWaveformPhraseBoundaries = false;
             /// <summary>
             /// Auto-merge nearby DiffSinger phrases (piano roll toggle). Off by
             /// default: it changes how the model segments a passage and is still
@@ -210,11 +249,16 @@ namespace OpenUtau.Core.Util {
             public bool DiffSingerMergeNearbyPhrases = false;
             public bool Metronome = false;
             public bool SkipRenderingMutedTracks = false;
+            // Experimental Cross-Pitch Blend (XPB).
+            public bool ExperimentalCrossPitchBlend = false;
+            // 0 = final pitch curve, 1 = static note tone.
+            public int CrossPitchBlendMode = 0;
             public string Language = string.Empty;
             public string? SortingOrder = null;
             public List<string> RecentFiles = new List<string>();
             public string SkipUpdate = string.Empty;
             public string AdditionalSingerPath = string.Empty;
+            public string AdditionalResamplerPath = string.Empty;
             public bool InstallToAdditionalSingersPath = true;
             public bool LoadDeepFolderSinger = true;
             public bool PreferCommaSeparator = false;
@@ -231,16 +275,42 @@ namespace OpenUtau.Core.Util {
             public int MetronomeLowFrequency = 1320;
             public int LockStartTime = 0;
             public int PlaybackAutoScroll = 2;
+            public double PlaybackVerticalFollowMargin = 1.5;
+            public double PlaybackVerticalFollowDamping = 3;
+            public double PlaybackVerticalFollowMaxStep = 1.5;
             public bool ReverseLogOrder = true;
             public bool ShowPortrait = true;
             public bool ShowIcon = true;
+            public bool LipSyncEnabled = true;
+            public bool LipSyncInterpolation = false;
             public bool ShowGhostNotes = true;
             public bool NoteHoverGlow = true;
+            public bool ShowPlaybackVerticalFollow = false;
+            /// <summary>
+            /// Off by default: the track header keeps the singer list menu.
+            /// When on, it opens upstream's singer flyout with search instead.
+            /// </summary>
+            public bool UseSingerFlyout = false;
             public bool ReduceAnimations = false;
+            public bool LowPerformanceMode = false;
+            public int WindowsRenderBackend = 0;
+            public int PlaybackUpdateRate = 66;
             public bool ShowPlaybackNoteHighlight = true;
+            public double PlaybackHighlightFadeInPerSecond = 8.0;
+            public double PlaybackHighlightFadeOutPerSecond = 6.2;
             public bool ShowPlaybackNoteBounce = false;
+            public double PlaybackNoteBounceHeight = 12.0;
+            public double PlaybackNoteBounceDuration = 0.25;
+            public bool ShowPlaybackNoteOrbit = false;
+            public bool ShowPlaybackPortraitSpin = false;
+            public bool ShowRainbowEffect = false;
             public EditTool EditTool = new EditTool();
             public bool PlayTone = true;
+            /// <summary>
+            /// Whether a track without a usable singer plays the sine tone renderer.
+            /// Off silences those tracks; the rest of the track keeps working, so a
+            /// voicebank can still be assigned later.
+            /// </summary>
             public bool PlaySineWhenNoSinger = true;
             /// <summary>Legacy; migrated to <see cref="RealTimePitchMode"/> on load.</summary>
             public bool RealTimePitchGeneration = false;
@@ -250,6 +320,10 @@ namespace OpenUtau.Core.Util {
             public bool ShowFinalPitch = true;
             public bool ShowWaveform = true;
             public bool ShowPhoneme = true;
+            public bool ShowPhonemePanel = false;
+            public bool DiffSingerBarStyle = false;
+            public bool PitchEditMode = false;
+            public double PitchEditDim = 59;
             public bool ShowExpressions = true;
             public bool ShowPhonemizerTags = true;
             public bool ShowNoteParams = true;
@@ -270,9 +344,9 @@ namespace OpenUtau.Core.Util {
             public bool RememberUst = true;
             public bool RememberVsqx = true;
             public string WinePath = string.Empty;
+            public string FfmpegPath = string.Empty;
             public bool UseWayland  = Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") != null
                                          || Environment.GetEnvironmentVariable("XDG_SESSION_TYPE") == "wayland"; //Check for Wayland
-            public bool DefaultSnapCurve = true;
             public string PhoneticAssistant = string.Empty;
             public string RecentOpenSingerDirectory = string.Empty;
             public string RecentOpenProjectDirectory = string.Empty;
@@ -316,6 +390,8 @@ namespace OpenUtau.Core.Util {
                 errors.txt
                 """;
             public string RecoveryPath = string.Empty;
+            public string Autosave = nameof(AutosaveMode.BackupFile);
+            public int AutosaveIntervalSec = 30;
             public bool DetachPianoRoll = true;
 
             // ----- Mix FX (post-processing) -----
@@ -328,8 +404,7 @@ namespace OpenUtau.Core.Util {
             // Legacy
             [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
             public int? Theme;
-            public bool? PreferPortAudio = false;
-            public double UiScale = 1.0;
+            public bool? PreferPortAudio = null;
 
             public void MigrateRealTimePitchMode() {
                 if (RealTimePitchGeneration && RealTimePitchMode == (int)LivePitchMode.Off) {
@@ -351,5 +426,13 @@ namespace OpenUtau.Core.Util {
             public string Name { get; set; } = string.Empty;
             public Ustx.UMixFx Fx { get; set; } = new Ustx.UMixFx();
         }
+    }
+
+    public enum AutosaveMode {
+        BackupFile,
+        BackupsFolder,
+        OverwriteAutosaveFile,
+        SaveInPlace,
+        Off,
     }
 }

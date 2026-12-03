@@ -122,6 +122,7 @@ namespace OpenUtau.App.Controls {
                 .Subscribe(_ => {
                     foreach (var (part, control) in partControls) {
                         control.SetPosition();
+                        control.InvalidateVisual();
                     }
                 });
             MessageBus.Current.Listen<PartsSelectionEvent>()
@@ -152,7 +153,11 @@ namespace OpenUtau.App.Controls {
                     }
                 });
             MessageBus.Current.Listen<ThemeChangedEvent>()
-                .Subscribe(_ => InvalidateVisual());
+                .Subscribe(_ => {
+                    foreach (var control in partControls.Values) {
+                        control.InvalidateVisual();
+                    }
+                });
         }
 
         protected override Size ArrangeOverride(Size finalSize) {
@@ -236,7 +241,7 @@ namespace OpenUtau.App.Controls {
             }
         }
 
-        public void HandleRebuildPhraseBlocksEvent(UVoicePart part) {
+        public void RebuildPhraseBlocksEvent(UVoicePart part) {
             foreach (var control in partControls) {
                 if (control.Key.Equals(part)) {
                     if (control.Value.RebuildPhraseBlocks(part)) {

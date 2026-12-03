@@ -244,7 +244,7 @@ OpenUtauはUTAUコミュニティのためのオープンソースなエディ�
   <system:String x:Key="errors.diffsinger.downloadvocoder1">ボコーダー </system:String>
   <system:String x:Key="errors.diffsinger.downloadvocoder2">のロードに失敗しました。未インストールの場合、以下のURLからダウンロードしてください: </system:String>
   <system:String x:Key="errors.editing.autopitch.unsupported">現在のボイスバンクはピッチカーブの生成に対応していません。この機能はDiffSingerやEnunuのシンガーで使用できます。</system:String>
-  <system:String x:Key="errors.encryptedarchive">パスワード付き圧縮ファイルには対応していません。"ツール > 設定 > ファイルの場所" からSingerフォルダを開き、手動で展開したファイルをここに配置してください。</system:String>
+  <system:String x:Key="errors.encryptedarchive">パスワード付き圧縮ファイルには対応していません。"ツール &gt; 設定 &gt; ファイルの場所" からSingerフォルダを開き、手動で展開したファイルをここに配置してください。</system:String>
   <system:String x:Key="errors.expression.abbrlong">パラメータの略称は1～4文字で入力してください</system:String>
   <system:String x:Key="errors.expression.abbrset">パラメータの略称を入力してください</system:String>
   <system:String x:Key="errors.expression.abbrunique">パラメータの略称が重複しています</system:String>
@@ -286,10 +286,10 @@ OpenUtauはUTAUコミュニティのためのオープンソースなエディ�
   <system:String x:Key="exesetup.installing">{0} をインストールします...</system:String>
   <system:String x:Key="exesetup.linux">Linuxでresamplerやwavtoolのexeファイルを使うには、
 1. {0}からwineをインストールします
-2. 設定 > 高度な設定 > Wineの場所 でWineのパスを設定します</system:String>
+2. 設定 &gt; 高度な設定 &gt; Wineの場所 でWineのパスを設定します</system:String>
   <system:String x:Key="exesetup.mac">MacOSでresamplerやwavtoolのexeファイルを使うには、
 1. 以下のコマンドを使用してWineをインストールします
-2. 設定 > 高度な設定 > Wineの場所 でWineのパスを設定します</system:String>
+2. 設定 &gt; 高度な設定 &gt; Wineの場所 でWineのパスを設定します</system:String>
   <system:String x:Key="exesetup.resampler">resampler（エンジン）としてインストール</system:String>
   <system:String x:Key="exesetup.title">Exeファイルのインストール</system:String>
   <system:String x:Key="exesetup.wavtool">wavtoolとしてインストール</system:String>
@@ -1104,6 +1104,69 @@ Rename the ignored folder to load it.</system:String>-->
   <system:String x:Key="welcome.recent">最近使用したファイル</system:String>
   <system:String x:Key="welcome.start">開始</system:String>
   <system:String x:Key="welcome.template">テンプレート</system:String>
+<system:String x:Key="dialogs.messagebox.cancel">キャンセル</system:String>
+  <system:String x:Key="dialogs.messagebox.no">いいえ</system:String>
+  <system:String x:Key="dialogs.messagebox.ok">OK</system:String>
+  <system:String x:Key="dialogs.messagebox.yes">はい</system:String>
+  <system:String x:Key="exps.apply">適用</system:String>
+  <system:String x:Key="lyrics.apply">適用</system:String>
+  <system:String x:Key="lyrics.cancel">キャンセル</system:String>
+  <system:String x:Key="lyrics.reset">リセット</system:String>
+  <system:String x:Key="notedefaults.preset.remove">削除</system:String>
+  <system:String x:Key="notedefaults.preset.save">保存</system:String>
+  <system:String x:Key="noteproperty.apply">適用</system:String>
+  <system:String x:Key="noteproperty.cancel">キャンセル</system:String>
+  <system:String x:Key="pianoroll.tool.drawlinepitch">ラインピッチ描画ツール (Shift + 4)
+    左クリックで直線を描画
+    右クリックでリセット
+    Ctrl長押しで選択
+    Alt長押しで線をなめらかにする
+  </system:String>
+  <system:String x:Key="pianoroll.tool.overwritepitch">ピッチ上書きツール (Ctrl + 4)
+    左クリックで描画（ビブラートやMOD+を上書き）
+    右クリックでリセット
+    Ctrl長押しで選択
+    Alt長押しで線をなめらかにする
+  </system:String>
+  <system:String x:Key="prefs.off">オフ</system:String>
+  <system:String x:Key="prefs.on">オン</system:String>
+  <system:String x:Key="prefs.paths.open">開く</system:String>
+  <system:String x:Key="prefs.paths.reset">リセット</system:String>
+  <system:String x:Key="prefs.paths.select">選択</system:String>
+  <system:String x:Key="prefs.penplus">ペン+ツールをデフォルトで使用する</system:String>
+  <system:String x:Key="singerconfig.author">Author(権利者)</system:String>
+  <system:String x:Key="singerconfig.delete">削除</system:String>
+  <system:String x:Key="singerconfig.encoding">文字コード</system:String>
+  <system:String x:Key="singerconfig.header.singer">シンガーの拡張設定</system:String>
+  <system:String x:Key="singerconfig.header.system">シンガーのシステム設定</system:String>
+  <system:String x:Key="singerconfig.header.utaucompatible">UTAU互換設定</system:String>
+  <system:String x:Key="singerconfig.image">アイコン</system:String>
+  <system:String x:Key="singerconfig.localizednames.language">言語</system:String>
+  <system:String x:Key="singerconfig.localizednames.name">名前</system:String>
+  <system:String x:Key="singerconfig.localizednames">名前の翻訳</system:String>
+  <system:String x:Key="singerconfig.name">デフォルトの名前</system:String>
+  <system:String x:Key="singerconfig.open">開く</system:String>
+  <system:String x:Key="singerconfig.other">その他の情報</system:String>
+  <system:String x:Key="singerconfig.phonemizer">デフォルトのPhonemizer</system:String>
+  <system:String x:Key="singerconfig.portrait">背景イラスト</system:String>
+  <system:String x:Key="singerconfig.portraitheight">背景イラストのサイズ補正</system:String>
+  <system:String x:Key="singerconfig.portraitopacity">背景イラストの透明度</system:String>
+  <system:String x:Key="singerconfig.sample">サンプル音声</system:String>
+  <system:String x:Key="singerconfig.title">シンガー設定</system:String>
+  <system:String x:Key="singerconfig.txtexport.noexport">出力しない</system:String>
+  <system:String x:Key="singerconfig.txtexport.shiftjis">shift-jisで出力する</system:String>
+  <system:String x:Key="singerconfig.txtexport.specified">指定した文字コードで出力する</system:String>
+  <system:String x:Key="singerconfig.txtexport">character.txt出力オプション</system:String>
+  <system:String x:Key="singerconfig.type">シンガータイプ</system:String>
+  <system:String x:Key="singerconfig.usefilename">ファイル名をエイリアスとして使用する</system:String>
+  <system:String x:Key="singerconfig.version">バージョン</system:String>
+  <system:String x:Key="singerconfig.voice">Voice(声の提供者)</system:String>
+  <system:String x:Key="singerconfig.web">Webサイト</system:String>
+
+  <system:String x:Key="singers.subbanks.cancel">キャンセル</system:String>
+  <system:String x:Key="singers.subbanks.reset">リセット</system:String>
+  <system:String x:Key="singers.subbanks.save">保存</system:String>
+  <system:String x:Key="mixfx.recommended.tip">Vocal Air + Gentle コンプ + Small Room</system:String>
 
   <!--<system:String x:Key="yamleditor.default">Default: {0}</system:String>-->
   <!--<system:String x:Key="yamleditor.discarded">{0} has errors, so it can't be saved. Your changes to it were discarded.</system:String>-->

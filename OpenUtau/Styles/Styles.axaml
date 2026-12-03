@@ -1,24 +1,19 @@
 ﻿<Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:vm="using:OpenUtau.App.ViewModels"
-        xmlns:notif="using:Avalonia.Controls.Notifications">
-    <Style>
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Style>
     <Style.Resources>
-      <CornerRadius x:Key="ControlCornerRadius">0</CornerRadius>
-      <CornerRadius x:Key="OverlayCornerRadius">0</CornerRadius>
       <x:Double x:Key="MenuFlyoutThemeMinHeight">20</x:Double>
       <Thickness x:Key="MenuFlyoutScrollerMargin">0</Thickness>
       <Thickness x:Key="ComboBoxDropdownContentMargin">0</Thickness>
     </Style.Resources>
   </Style>
-  <!-- Popups are separate top-levels in Avalonia and do not inherit Window.FontFamily. -->
-  <Style Selector="ContextMenu, FlyoutPresenter, Menu, MenuItem, ComboBox, ComboBoxItem">
-      <Setter Property="FontFamily" Value="{DynamicResource ui.fontfamily}"/>
-  </Style>
   <Style Selector="Window">
     <Setter Property="FontFamily" Value="{DynamicResource ui.fontfamily}"/>
     <Setter Property="Icon" Value="/Assets/open-utau.ico"/>
-    <Setter Property="TransparencyLevelHint" Value="{DynamicResource ThemeTransparencyLevelHint}"/>
+  </Style>
+  <!-- Popups are separate top-levels in Avalonia and do not inherit Window.FontFamily. -->
+  <Style Selector="ContextMenu, FlyoutPresenter, Menu, MenuItem, ComboBox, ComboBoxItem">
+    <Setter Property="FontFamily" Value="{DynamicResource ui.fontfamily}"/>
   </Style>
   <Style Selector="Menu">
     <Setter Property="Height" Value="24"/>
@@ -52,7 +47,7 @@
     <Setter Property="Height" Value="1" />
   </Style>
 
-  <Style Selector="MenuItem.MenuItemWithSubMenu MenuItem" x:DataType="vm:MenuItemViewModel">
+  <Style Selector="MenuItem.MenuItemWithSubMenu MenuItem">
     <Setter Property="Header" Value="{Binding Header}"/>
     <Setter Property="Command" Value="{Binding Command}"/>
     <Setter Property="CommandParameter" Value="{Binding CommandParameter}"/>
@@ -66,7 +61,7 @@
     <Setter Property="Padding" Value="4,2,4,2"/>
   </Style>
 
-  <Style Selector="ContextMenu.WithCommand MenuItem" x:DataType="vm:MenuItemViewModel">
+  <Style Selector="ContextMenu.WithCommand MenuItem">
     <Setter Property="Header" Value="{Binding Header}"/>
     <Setter Property="Command" Value="{Binding Command}"/>
     <Setter Property="CommandParameter" Value="{Binding CommandParameter}"/>
@@ -89,6 +84,7 @@
     <Setter Property="FontSize" Value="12"/>
   </Style>
   <Style Selector="TextBox">
+    <Setter Property="CornerRadius" Value="{DynamicResource UiCornerRadius}"/>
     <Setter Property="MinHeight" Value="20"/>
     <Setter Property="Height" Value="20"/>
     <Setter Property="Padding" Value="4,1"/>
@@ -102,7 +98,9 @@
   </Style>
 
   <Style Selector="Button">
+    <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltMediumLowBrush}"/>
     <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="Height" Value="20"/>
     <Setter Property="Margin" Value="0,4"/>
@@ -124,6 +122,15 @@
                           VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
       </ControlTemplate>
     </Setter>
+    <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SystemControlPageBackgroundAltMediumBrush}"/>
+    </Style>
+    <Style Selector="^:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource BackgroundColorPressed}"/>
+    </Style>
+  </Style>
+  <Style Selector="ToggleButton">
+    <Setter Property="CornerRadius" Value="{DynamicResource ButtonCornerRadius}"/>
   </Style>
   <Style Selector="Button:pressed, RepeatButton:pressed, ToggleButton:pressed">
     <Setter Property="RenderTransform" Value="scale(1)"/>
@@ -212,6 +219,23 @@
     <Setter Property="FontSize" Value="13"/>
     <Setter Property="Padding" Value="6,2"/>
     <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}"/>
+
+    <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrushPointerOver}"/>
+    </Style>
+    <Style Selector="^:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ThemeAccentDarkBrush}"/>
+    </Style>
+    <Style Selector="^:checked /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ThemeAccentBrush}"/>
+    </Style>
+    <Style Selector="^:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ThemeAccentLightBrush}"/>
+    </Style>
+    <Style Selector="^:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource ThemeAccentDarkBrush}"/>
+    </Style>
   </Style>
 
   <Style Selector="ToggleSwitch /template/ Border#SwitchKnobBounds">
@@ -219,6 +243,7 @@
   </Style>
 
   <Style Selector="ComboBox">
+    <Setter Property="CornerRadius" Value="{DynamicResource UiCornerRadius}"/>
     <Setter Property="Background" Value="{DynamicResource SystemRegionBrush}"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="MinHeight" Value="20"/>
@@ -237,11 +262,31 @@
     <Setter Property="Fill" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
   </Style>
 
+  <Style Selector="RadioButton">
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+
   <Style Selector="ListBoxItem">
     <Setter Property="MinHeight" Value="24"/>
     <Setter Property="Height" Value="24"/>
     <Setter Property="Padding" Value="4"/>
     <Setter Property="Margin" Value="0"/>
+  </Style>
+  <Style Selector="ListBox.RadioButtonListBox">
+    <Setter Property="BorderBrush" Value="Transparent"/>
+    <Setter Property="Background" Value="Transparent"/>
+  </Style>
+  <Style Selector="ListBox.RadioButtonListBox ListBoxItem">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate>
+          <Border Background="Transparent">
+            <RadioButton Content="{TemplateBinding ContentPresenter.Content}" Padding="4,0" Height="30"
+                         IsChecked="{Binding Path=IsSelected,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}"/>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
 
   <Style Selector="CheckBox">
@@ -444,7 +489,8 @@
                 <Thumb
                     Name="thumb"
                     Width="{DynamicResource SliderHorizontalThumbWidth}"
-                    Height="{DynamicResource SliderHorizontalThumbHeight}"
+                    Height="{TemplateBinding Height}"
+                    MinHeight="17"
                     Margin="0"
                     Padding="0"
                     Background="{TemplateBinding Foreground}"
@@ -524,7 +570,7 @@
                                   Margin="14,10"
                                   VerticalAlignment="Center">
                   <ContentPresenter.ContentTemplate>
-                    <DataTemplate x:DataType="notif:Notification">
+                    <DataTemplate>
                       <TextBlock Text="{Binding Message}"
                                  TextWrapping="Wrap"
                                  VerticalAlignment="Center"/>
@@ -535,52 +581,6 @@
             </Border>
           </Border>
         </LayoutTransformControl>
-      </ControlTemplate>
-    </Setter>
-  </Style>
-
-  <Style Selector=":is(Window)">
-    <Setter Property="Template">
-      <ControlTemplate TargetType="Window">
-        <Panel>
-          <Border Name="PART_TransparencyFallback" IsHitTestVisible="False" />
-          <Border Background="{TemplateBinding Background}" IsHitTestVisible="False" />
-          <Panel Background="Transparent" Margin="{TemplateBinding WindowDecorationMargin}" />
-          <VisualLayerManager Name="PART_VisualLayerManager">
-            <LayoutTransformControl>
-              <LayoutTransformControl.LayoutTransform>
-                <ScaleTransform ScaleX="{DynamicResource UiScale}" ScaleY="{DynamicResource UiScale}" />
-              </LayoutTransformControl.LayoutTransform>
-              <ContentPresenter Name="PART_ContentPresenter"
-                                ContentTemplate="{TemplateBinding ContentTemplate}"
-                                Content="{TemplateBinding Content}"
-                                Margin="{TemplateBinding Padding}"
-                                HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
-            </LayoutTransformControl>
-          </VisualLayerManager>
-        </Panel>
-      </ControlTemplate>
-    </Setter>
-  </Style>
-  <Style Selector="PopupRoot">
-    <Setter Property="Template">
-      <ControlTemplate TargetType="PopupRoot">
-        <Panel>
-          <Border Name="PART_TransparencyFallback" IsHitTestVisible="False" />
-          <VisualLayerManager Name="PART_VisualLayerManager">
-            <LayoutTransformControl>
-              <LayoutTransformControl.LayoutTransform>
-                <ScaleTransform ScaleX="{DynamicResource UiScale}" ScaleY="{DynamicResource UiScale}" />
-              </LayoutTransformControl.LayoutTransform>
-              <ContentPresenter Name="PART_ContentPresenter"
-                                Background="{TemplateBinding Background}"
-                                ContentTemplate="{TemplateBinding ContentTemplate}"
-                                Content="{TemplateBinding Content}"
-                                Padding="{TemplateBinding Padding}" />
-            </LayoutTransformControl>
-          </VisualLayerManager>
-        </Panel>
       </ControlTemplate>
     </Setter>
   </Style>

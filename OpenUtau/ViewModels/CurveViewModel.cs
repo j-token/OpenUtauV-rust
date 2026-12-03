@@ -77,6 +77,16 @@ namespace OpenUtau.ViewModels {
             }
         }
 
+        public bool TryGetSelection(string abbr, out CurveSelection selection) {
+            if (this.selection.HasValue(abbr)) {
+                selection = this.selection.Clone();
+                return true;
+            }
+
+            selection = new CurveSelection();
+            return false;
+        }
+
         public void Copy(UVoicePart part) {
             if (part != null && selection.HasValue()) {
                 DocManager.Inst.CurvesClipboard = selection.Clone();
@@ -111,16 +121,6 @@ namespace OpenUtau.ViewModels {
             DocManager.Inst.StartUndoGroup("command.exp.paste");
             DocManager.Inst.ExecuteCmd(new PasteCurveCommand(DocManager.Inst.Project, part, paste.Abbr!, xs, ys));
             DocManager.Inst.EndUndoGroup();
-        }
-
-        public bool TryGetSelection(string abbr, out CurveSelection selection) {
-            if (this.selection.HasValue(abbr)) {
-                selection = this.selection.Clone();
-                return true;
-            }
-
-            selection = new CurveSelection();
-            return false;
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {

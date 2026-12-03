@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using OpenUtau.App.ViewModels;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
+using OpenUtau.Core.Util;
 using ReactiveUI;
 
 namespace OpenUtau.App.Controls {
@@ -108,14 +109,20 @@ namespace OpenUtau.App.Controls {
             args.Handled = true;
         }
 
-        void SingerButtonClicked(object sender, RoutedEventArgs args) {
+        async void SingerButtonClicked(object sender, RoutedEventArgs args) {
             args.Handled = true;
-            ShowSingerFlyout(sender);
-        }
-
-        void SingerButtonContextRequested(object sender, ContextRequestedEventArgs args) {
-            args.Handled = true;
-            ShowSingerFlyout(sender);
+            try {
+                if (ViewModel != null) {
+                    await ViewModel.RefreshSingersAsync();
+                }
+                if (Preferences.Default.UseSingerFlyout) {
+                    ShowSingerFlyout(sender);
+                } else {
+                    SingersMenu.Open();
+                }
+            } catch (Exception e) {
+                DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
+            }
         }
 
         void ShowSingerFlyout(object sender) {
@@ -129,22 +136,26 @@ namespace OpenUtau.App.Controls {
                     MoreButton.Flyout?.Hide();
                     anchor = MoreButton;
                 }
-                var viewModel = new SingerFlyoutViewModel(() => ViewModel.Singer, ViewModel.SelectSingerCommand);
-                var content = new SingerFlyout() { DataContext = viewModel };
+                var flyoutViewModel = new SingerFlyoutViewModel(() => ViewModel.Singer, ViewModel.SelectSingerCommand);
+                var content = new SingerFlyout() { DataContext = flyoutViewModel };
                 var flyout = new Flyout() {
                     Content = content,
                     Placement = PlacementMode.BottomEdgeAlignedLeft,
                     ShowMode = FlyoutShowMode.Standard,
                 };
                 flyout.FlyoutPresenterClasses.Add("singerFlyout");
-                viewModel.CloseRequested += flyout.Hide;
-                flyout.Opened += (_, _) => DocManager.Inst.AddSubscriber(viewModel);
-                flyout.Closed += (_, _) => DocManager.Inst.RemoveSubscriber(viewModel);
+                flyoutViewModel.CloseRequested += flyout.Hide;
+                flyout.Opened += (_, _) => DocManager.Inst.AddSubscriber(flyoutViewModel);
+                flyout.Closed += (_, _) => DocManager.Inst.RemoveSubscriber(flyoutViewModel);
                 content.FitToScreen(anchor);
                 flyout.ShowAt(anchor);
             } catch (Exception e) {
                 DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(e));
             }
+        }
+
+        void SingerButtonContextRequested(object sender, ContextRequestedEventArgs args) {
+            args.Handled = true;
         }
 
         void PhonemizerButtonClicked(object sender, RoutedEventArgs args) {
@@ -170,15 +181,49 @@ namespace OpenUtau.App.Controls {
         }
 
         void VolumeFaderPointerPressed(object sender, PointerPressedEventArgs args) {
-            if (args.GetCurrentPoint((Visual?)sender).Properties.IsRightButtonPressed && ViewModel != null) {
+            if (sender is Slider slider && args.GetCurrentPoint(slider).Properties.IsLeftButtonPressed) {
+                SetFaderValueFromPointer(slider, args.GetPosition(slider).X);
+                args.Pointer.Capture(slider);
+                args.Handled = true;
+            } else if (args.GetCurrentPoint((Visual?)sender).Properties.IsRightButtonPressed && ViewModel != null) {
                 ViewModel.Volume = 0;
                 args.Handled = true;
             }
         }
 
         void PanFaderPointerPressed(object sender, PointerPressedEventArgs args) {
-            if (args.GetCurrentPoint((Visual?)sender).Properties.IsRightButtonPressed && ViewModel != null) {
+            if (sender is Slider slider && args.GetCurrentPoint(slider).Properties.IsLeftButtonPressed) {
+                SetFaderValueFromPointer(slider, args.GetPosition(slider).X);
+                args.Pointer.Capture(slider);
+                args.Handled = true;
+            } else if (args.GetCurrentPoint((Visual?)sender).Properties.IsRightButtonPressed && ViewModel != null) {
                 ViewModel.Pan = 0;
+                args.Handled = true;
+            }
+        }
+
+        static void SetFaderValueFromPointer(Slider slider, double x) {
+            if (slider.Bounds.Width <= 0) {
+                return;
+            }
+            var ratio = Math.Clamp(x / slider.Bounds.Width, 0, 1);
+            if (slider.IsDirectionReversed) {
+                ratio = 1 - ratio;
+            }
+            slider.Value = slider.Minimum + ratio * (slider.Maximum - slider.Minimum);
+        }
+
+        void FaderPointerMoved(object sender, PointerEventArgs args) {
+            if (sender is Slider slider && args.Pointer.Captured == slider &&
+                args.GetCurrentPoint(slider).Properties.IsLeftButtonPressed) {
+                SetFaderValueFromPointer(slider, args.GetPosition(slider).X);
+                args.Handled = true;
+            }
+        }
+
+        void FaderPointerReleased(object sender, PointerReleasedEventArgs args) {
+            if (sender is Slider slider && args.Pointer.Captured == slider) {
+                args.Pointer.Capture(null);
                 args.Handled = true;
             }
         }
@@ -248,6 +293,27 @@ namespace OpenUtau.App.Controls {
             // The caret would otherwise sit before the old value, so typing inserted into it.
             textBox.SelectAll();
         }
+        private void FinishVolumeOrPanInput(object sender, bool commit) {
+            if (sender == VolumeTextBox) {
+                if (!VolumeTextBox.IsVisible) {
+                    return; // Avoid double commit.
+                }
+                VolumeTextBox.IsVisible = false;
+                VolumeTextBox.IsEnabled = false;
+                if (commit && double.TryParse(VolumeTextBox.Text, out var volume) && ViewModel != null) {
+                    ViewModel.Volume = Math.Clamp(volume, VolumeSlider.Minimum, VolumeSlider.Maximum);
+                }
+            } else {
+                if (!PanTextBox.IsVisible) {
+                    return; // Avoid double commit.
+                }
+                PanTextBox.IsVisible = false;
+                PanTextBox.IsEnabled = false;
+                if (commit && double.TryParse(PanTextBox.Text, out var pan) && ViewModel != null) {
+                    ViewModel.Pan = Math.Clamp(pan, PanSlider.Minimum, PanSlider.Maximum);
+                }
+            }
+        }
 
         private void MoveHandleScrolled(object? sender, PointerWheelEventArgs e) {
             Dispatcher.UIThread.Post(() => MoveHandleMoved(sender, e));
@@ -269,7 +335,7 @@ namespace OpenUtau.App.Controls {
                 double sizeHidden = Math.Abs(Offset.Y);
                 if (track != null) {
                     bool isAboveCenter = Canvas.GetTop(this) + TrackHeight / 2 > point.Y;
-                    int position = (int) Math.Round((sizeHidden + point.Y - (isAboveCenter ? 0 : TrackHeight)) / TrackHeight);
+                    int position = (int)Math.Round((sizeHidden + point.Y - (isAboveCenter ? 0 : TrackHeight)) / TrackHeight);
                     int idx = Math.Clamp(position, 0, tracksMaxIdx);
 
                     if (track.TrackNo != idx) {
@@ -277,7 +343,6 @@ namespace OpenUtau.App.Controls {
                         DocManager.Inst.ExecuteCmd(new SetTrackNoCommand(DocManager.Inst.Project, track, idx));
                         DocManager.Inst.EndUndoGroup();
                     }
-
                 }
                 if (canvas.TrackMover != null) {
                     canvas.TrackMover.IsVisible = false;
@@ -304,31 +369,10 @@ namespace OpenUtau.App.Controls {
             }
         }
 
-        private void FinishVolumeOrPanInput(object sender, bool commit) {
-            if (sender == VolumeTextBox) {
-                if (!VolumeTextBox.IsVisible) {
-                    return; // Avoid double commit.
-                }
-                VolumeTextBox.IsVisible = false;
-                VolumeTextBox.IsEnabled = false;
-                if (commit && double.TryParse(VolumeTextBox.Text, out var volume) && ViewModel != null) {
-                    ViewModel.Volume = Math.Clamp(volume, VolumeSlider.Minimum, VolumeSlider.Maximum);
-                }
-            } else {
-                if (!PanTextBox.IsVisible) {
-                    return; // Avoid double commit.
-                }
-                PanTextBox.IsVisible = false;
-                PanTextBox.IsEnabled = false;
-                if (commit && double.TryParse(PanTextBox.Text, out var pan) && ViewModel != null) {
-                    ViewModel.Pan = Math.Clamp(pan, PanSlider.Minimum, PanSlider.Maximum);
-                }
-            }
-        }
-
         public void Dispose() {
             unbinds.ForEach(u => u.Dispose());
             unbinds.Clear();
+            ViewModel?.Dispose();
         }
     }
 }

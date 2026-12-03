@@ -210,7 +210,7 @@ namespace OpenUtau.Plugin.Builtin {
                         var cE = $"{cc[0]} -";
                         phonemes.Add(cE);
                     }
-                    
+
 
 
                 } else {
