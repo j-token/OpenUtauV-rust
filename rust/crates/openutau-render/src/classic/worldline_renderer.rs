@@ -55,7 +55,7 @@ const SUPPORTED_EXPRESSIONS: [&str; 16] = [
     abbr::DYN,
     abbr::PITD,
     abbr::CLR,
-    abbr::CLRY,
+    abbr::XSYC,
     abbr::XSY,
     abbr::SHFT,
     abbr::VEL,

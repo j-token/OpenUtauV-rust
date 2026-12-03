@@ -102,6 +102,13 @@ pub struct UVibrato {
     shift: f32,
     drift: f32,
     vol_link: f32,
+    /// Amount of variation in the shape of the vibrato curve.
+    variation: f32,
+    /// Amount of variation in the intensity of the vibrato curve.
+    pitch_variation: f32,
+    /// Frequency of variation in the shape of the vibrato curve.
+    variation_freq: f32,
+    variation_seed: i32,
 }
 
 impl Default for UVibrato {
@@ -116,6 +123,10 @@ impl Default for UVibrato {
             shift: preset.vibrato_shift,
             drift: preset.vibrato_drift,
             vol_link: preset.vibrato_vol_link,
+            variation: 0.0,
+            pitch_variation: 0.0,
+            variation_freq: 1.0,
+            variation_seed: 0,
         }
     }
 }
@@ -135,6 +146,10 @@ impl<'de> Deserialize<'de> for UVibrato {
             shift: Option<f32>,
             drift: Option<f32>,
             vol_link: Option<f32>,
+            variation: Option<f32>,
+            pitch_variation: Option<f32>,
+            variation_freq: Option<f32>,
+            variation_seed: Option<i32>,
         }
         let raw = Raw::deserialize(deserializer)?;
         // Setters run in field order like YamlDotNet does, so in/out interplay matches.
@@ -162,6 +177,18 @@ impl<'de> Deserialize<'de> for UVibrato {
         }
         if let Some(x) = raw.vol_link {
             v.set_vol_link(x);
+        }
+        if let Some(x) = raw.variation {
+            v.set_variation(x);
+        }
+        if let Some(x) = raw.pitch_variation {
+            v.set_pitch_variation(x);
+        }
+        if let Some(x) = raw.variation_freq {
+            v.set_variation_freq(x);
+        }
+        if let Some(x) = raw.variation_seed {
+            v.set_variation_seed(x);
         }
         Ok(v)
     }
@@ -192,6 +219,18 @@ impl UVibrato {
     pub fn vol_link(&self) -> f32 {
         self.vol_link
     }
+    pub fn variation(&self) -> f32 {
+        self.variation
+    }
+    pub fn pitch_variation(&self) -> f32 {
+        self.pitch_variation
+    }
+    pub fn variation_freq(&self) -> f32 {
+        self.variation_freq
+    }
+    pub fn variation_seed(&self) -> i32 {
+        self.variation_seed
+    }
 
     pub fn set_length(&mut self, value: f32) {
         self.length = value.clamp(0.0, 100.0);
@@ -218,6 +257,18 @@ impl UVibrato {
     }
     pub fn set_vol_link(&mut self, value: f32) {
         self.vol_link = value.clamp(-100.0, 100.0);
+    }
+    pub fn set_variation(&mut self, value: f32) {
+        self.variation = value.clamp(0.0, 2.0);
+    }
+    pub fn set_pitch_variation(&mut self, value: f32) {
+        self.pitch_variation = value.clamp(0.0, 2.0);
+    }
+    pub fn set_variation_freq(&mut self, value: f32) {
+        self.variation_freq = value.clamp(0.1, 8.0);
+    }
+    pub fn set_variation_seed(&mut self, value: i32) {
+        self.variation_seed = value;
     }
 
     pub fn normalized_start(&self) -> f32 {
@@ -334,10 +385,15 @@ pub struct UNote {
     pub pitch: UPitch,
     pub vibrato: UVibrato,
     pub tuning: i32,
+    /// Bumps when the DiffSinger phrase is explicitly regenerated, so reopening a project
+    /// does not restore an old render cache.
+    pub diff_singer_retake: i32,
     #[serde(rename = "phonemizer", skip_serializing_if = "Option::is_none")]
     pub phonemizer_override: Option<String>,
     pub phoneme_expressions: Vec<UExpression>,
     pub phoneme_overrides: Vec<UPhonemeOverride>,
+    #[serde(rename = "$unknown_keys", skip_deserializing, skip_serializing_if = "serde_yaml::Mapping::is_empty")]
+    pub unknown_keys: serde_yaml::Mapping,
 
     #[serde(skip)]
     pub id: NoteId,
@@ -374,9 +430,11 @@ impl Default for UNote {
             pitch: UPitch::default(),
             vibrato: UVibrato::default(),
             tuning: 0,
+            diff_singer_retake: 0,
             phonemizer_override: None,
             phoneme_expressions: Vec::new(),
             phoneme_overrides: Vec::new(),
+            unknown_keys: serde_yaml::Mapping::new(),
             id: next_note_id(),
             position_ms: 0.0,
             end_ms: 0.0,

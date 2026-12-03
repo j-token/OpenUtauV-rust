@@ -228,9 +228,9 @@ fn snapshot_path_produces_the_golden_csharp_hashes() {
 fn xsy_variant_swaps_in_oto2_with_masked_hashes_and_shares_the_rest() {
     let oto2 = Arc::new(UOto::dummy("B"));
     let (mut project, part) = build_fixture(Some(oto2.clone()));
-    let mut clry = UExpressionDescriptor::options("voice color 2", "clry", false, &["", "soft"]);
-    clry.kind = UExpressionType::Options;
-    project.register_expression(clry);
+    let mut xsyc = UExpressionDescriptor::options("cross synthesis color", openutau_core::ustx::abbr::XSYC, false, &["", "soft"]);
+    xsyc.kind = UExpressionType::Options;
+    project.register_expression(xsyc);
     let expressions = project.expressions.clone();
     project.tracks[0].rebuild_exp_table(&expressions);
     let phrase = build(&project, &part, hash_renderer()).remove(0);

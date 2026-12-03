@@ -4,7 +4,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use super::{abbr, MissingSinger, SingerRef, UCurve, UExpressionDescriptor, UMixFx};
+use super::{abbr, MissingSinger, SingerRef, UExpressionDescriptor, UMixFx};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,7 +33,7 @@ impl ExpressionTable {
             if let Some(d) = &self.voice_color {
                 return Some(d);
             }
-        } else if abbr == abbr::CLRY {
+        } else if abbr == abbr::XSYC {
             if let Some(d) = &self.voice_color2 {
                 return Some(d);
             }
@@ -74,6 +74,8 @@ pub struct UTrack {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expression_graph: Option<String>,
     pub voice_color_names: Vec<String>,
+    #[serde(rename = "$unknown_keys", skip_deserializing, skip_serializing_if = "serde_yaml::Mapping::is_empty")]
+    pub unknown_keys: serde_yaml::Mapping,
 
     #[serde(skip)]
     pub singer_ref: Option<SingerRef>,
@@ -122,6 +124,7 @@ impl Default for UTrack {
             track_expressions: Vec::new(),
             expression_graph: None,
             voice_color_names: vec![String::new()],
+            unknown_keys: serde_yaml::Mapping::new(),
             singer_ref: None,
             phonemizer_id: DEFAULT_PHONEMIZER_ID.into(),
             phonemizer_tag: String::new(),
@@ -178,7 +181,7 @@ impl UTrack {
             if let Some(d) = &self.voice_color_exp {
                 return Some(d);
             }
-        } else if abbr == abbr::CLRY {
+        } else if abbr == abbr::XSYC {
             if let Some(d) = &self.voice_color2_exp {
                 return Some(d);
             }
@@ -195,34 +198,6 @@ impl UTrack {
         });
     }
 
-    /// Whether a part curve looks like a vocal mode imported from another editor.
-    pub fn is_imported_vocal_mode_curve(&self, curve: &UCurve, renderer_supports: impl Fn(&UExpressionDescriptor) -> bool) -> bool {
-        let Some(descriptor) = self.exp_table.get(&curve.abbr) else {
-            return false;
-        };
-        let lower = curve.abbr.to_lowercase();
-        if curve.abbr.len() > 2 && lower.starts_with("cl") && curve.abbr[2..].chars().all(|c| c.is_ascii_digit()) {
-            return false;
-        }
-        if renderer_supports(descriptor) {
-            return false;
-        }
-        ![
-            abbr::DYN,
-            abbr::PITD,
-            abbr::TENC,
-            abbr::BREC,
-            abbr::GENC,
-            abbr::VOIC,
-            abbr::SHFC,
-            abbr::CLR,
-            abbr::CLRY,
-            abbr::XSY,
-            abbr::GRWC,
-            "opec",
-        ]
-        .contains(&curve.abbr.as_str())
-    }
 
     /// Builds voice color options from the singer's subbanks, as `UTrack.Validate` does.
     pub fn update_voice_colors(&mut self, project_expressions: &IndexMap<String, UExpressionDescriptor>) {
@@ -234,18 +209,20 @@ impl UTrack {
             let mut d = base.clone();
             d.options = Some(colors.to_vec());
             d.max = colors.len() as f32 - 1.0;
-            let clamped = d.custom_default_value().clamp(d.min, d.max);
-            d.set_custom_default_value(clamped);
+            if d.max >= d.min {
+                let clamped = d.custom_default_value().clamp(d.min, d.max);
+                d.set_custom_default_value(clamped);
+            }
             d
         };
-        if let Some(colors) = colors.filter(|c| !c.is_empty()) {
+        if let Some(colors) = colors {
             if self.voice_color_exp.is_none() {
                 if let Some(base) = project_expressions.get(abbr::CLR) {
                     self.voice_color_exp = Some(make(base, &colors));
                 }
             }
             if self.voice_color2_exp.is_none() {
-                if let Some(base) = project_expressions.get(abbr::CLRY) {
+                if let Some(base) = project_expressions.get(abbr::XSYC) {
                     self.voice_color2_exp = Some(make(base, &colors));
                 }
             }

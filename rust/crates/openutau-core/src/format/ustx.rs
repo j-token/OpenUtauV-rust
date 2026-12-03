@@ -2,13 +2,14 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use indexmap::IndexMap;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::util::write_utf8_with_bom;
 
 use crate::ustx::{
-    abbr, default_exp_selectors_vec, UExpressionDescriptor, UPart, UProject, UTempo, UTimeSignature, UTrack, UVoicePart,
-    UWavePart,
+    abbr, default_exp_selectors_vec, UExpressionDescriptor, UNote, UPart, UPhonemeOverride, UProject, UTempo,
+    UTimeSignature, UTrack, UVoicePart, UWavePart,
 };
 
 pub const USTX_VERSION: (u32, u32) = (0, 10);
@@ -43,6 +44,8 @@ struct UstxFile {
     tracks: Vec<UTrack>,
     voice_parts: Vec<UVoicePart>,
     wave_parts: Vec<UWavePart>,
+    #[serde(rename = "$unknown_keys", skip_deserializing, skip_serializing_if = "serde_yaml::Mapping::is_empty")]
+    unknown_keys: serde_yaml::Mapping,
 }
 
 impl Default for UstxFile {
@@ -68,6 +71,7 @@ impl Default for UstxFile {
             tracks: Vec::new(),
             voice_parts: Vec::new(),
             wave_parts: Vec::new(),
+            unknown_keys: serde_yaml::Mapping::new(),
         }
     }
 }
@@ -113,7 +117,7 @@ pub fn add_default_expressions(project: &mut UProject) -> Vec<String> {
         D::curve("tone shift (curve)", abbr::SHFC, -1200.0, 1200.0, 0.0),
         D::curve("tension (curve)", abbr::TENC, -100.0, 100.0, 0.0),
         D::curve("voicing (curve)", abbr::VOIC, 0.0, 100.0, 100.0),
-        D::options("voice color y", abbr::CLRY, false, &[]),
+        D::options("cross synthesis color", abbr::XSYC, false, &[]),
         D::curve("cross synthesis (curve)", abbr::XSY, 0.0, 100.0, 0.0),
         D::curve("growl (curve)", abbr::GRWC, 0.0, 100.0, 0.0),
         D::masked_curve("rendered pitch (masked curve)", abbr::RPIT, 2400.0, 10800.0, 6000.0),
@@ -179,6 +183,7 @@ pub fn to_yaml(project: &mut UProject) -> Result<String> {
         tracks: project.tracks.clone(),
         voice_parts,
         wave_parts,
+        unknown_keys: project.unknown_keys.clone(),
     };
     Ok(super::yaml_writer::to_string(&file)?)
 }
@@ -192,12 +197,18 @@ pub fn save(path: &Path, project: &mut UProject) -> Result<()> {
     Ok(())
 }
 
-/// Writes a recovery copy without touching the project's path or saved flag, and remembers it
-/// for the welcome page's recovery button.
+/// Writes a recovery copy through a temporary file without touching the project's path or saved
+/// flag, and remembers it for the welcome page's recovery button unless it is the project file.
 pub fn auto_save(path: &Path, project: &mut UProject) -> Result<()> {
     let text = to_yaml(project)?;
-    write_utf8_with_bom(path, &text)?;
-    set_recovery_path(path.to_string_lossy().into_owned());
+    let mut temp_path = path.as_os_str().to_owned();
+    temp_path.push(".tmp");
+    write_utf8_with_bom(Path::new(&temp_path), &text)?;
+    std::fs::rename(&temp_path, path)?;
+    let path = path.to_string_lossy().into_owned();
+    if path != project.file_path {
+        set_recovery_path(path);
+    }
     Ok(())
 }
 
@@ -208,7 +219,8 @@ fn set_recovery_path(path: String) {
 
 /// Parses ustx text; singers and phonemizers are resolved later by the caller.
 pub fn from_yaml(text: &str, file_path: &str) -> Result<UProject> {
-    let file: UstxFile = serde_yaml::from_str(text)?;
+    let mut file: UstxFile = serde_yaml::from_str(text)?;
+    attach_unknown_keys(&mut file, &serde_yaml::from_str(text)?);
     let version = parse_version(&file.ustx_version);
     if version > USTX_VERSION {
         bail!("Project file is newer than software: {file_path}");
@@ -230,6 +242,7 @@ pub fn from_yaml(text: &str, file_path: &str) -> Result<UProject> {
         tempos: file.tempos,
         tracks: file.tracks,
         parts: Vec::new(),
+        unknown_keys: file.unknown_keys,
         file_path: file_path.to_string(),
         saved: true,
         time_axis: Default::default(),
@@ -297,6 +310,75 @@ pub fn from_yaml(text: &str, file_path: &str) -> Result<UProject> {
     Ok(project)
 }
 
+/// Keeps the keys of `raw`, the same document read untyped, that the typed structs did not take.
+/// Serde reads lists in order, so `raw`'s sequences line up with the typed ones.
+fn attach_unknown_keys(file: &mut UstxFile, raw: &serde_yaml::Value) {
+    file.unknown_keys = unknown_keys::<UstxFile>(raw);
+    for (track, raw) in file.tracks.iter_mut().zip(raw_seq(raw, "tracks")) {
+        track.unknown_keys = unknown_keys::<UTrack>(raw);
+    }
+    for (part, raw) in file.voice_parts.iter_mut().zip(raw_seq(raw, "voice_parts")) {
+        part.unknown_keys = unknown_keys::<UVoicePart>(raw);
+        for (note, raw) in part.notes.iter_mut().zip(raw_seq(raw, "notes")) {
+            note.unknown_keys = unknown_keys::<UNote>(raw);
+            for (o, raw) in note.phoneme_overrides.iter_mut().zip(raw_seq(raw, "phoneme_overrides")) {
+                o.unknown_keys = unknown_keys::<UPhonemeOverride>(raw);
+            }
+        }
+    }
+    for (part, raw) in file.wave_parts.iter_mut().zip(raw_seq(raw, "wave_parts")) {
+        part.unknown_keys = unknown_keys::<UWavePart>(raw);
+    }
+}
+
+fn raw_seq<'a>(raw: &'a serde_yaml::Value, key: &str) -> &'a [serde_yaml::Value] {
+    raw.get(key).and_then(serde_yaml::Value::as_sequence).map_or(&[], Vec::as_slice)
+}
+
+fn unknown_keys<T: DeserializeOwned>(raw: &serde_yaml::Value) -> serde_yaml::Mapping {
+    let known = field_names::<T>();
+    raw.as_mapping()
+        .map(|m| {
+            m.iter()
+                .filter(|(k, _)| !k.as_str().is_some_and(|k| known.contains(&k)))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The field names a derived `Deserialize` asks for, including renames.
+fn field_names<T: DeserializeOwned>() -> &'static [&'static str] {
+    struct Probe<'a>(&'a mut &'static [&'static str]);
+
+    impl<'de> serde::Deserializer<'de> for Probe<'_> {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("field probe"))
+        }
+
+        fn deserialize_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _name: &'static str,
+            fields: &'static [&'static str],
+            _visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            *self.0 = fields;
+            Err(serde::de::Error::custom("field probe"))
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit
+            unit_struct newtype_struct seq tuple tuple_struct map enum identifier ignored_any
+        }
+    }
+
+    let mut fields: &'static [&'static str] = &[];
+    let _ = T::deserialize(Probe(&mut fields));
+    fields
+}
+
 pub fn load(path: &Path) -> Result<UProject> {
     let bytes = std::fs::read(path).with_context(|| format!("Failed to open {}", path.display()))?;
     let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes)).into_owned();
@@ -328,7 +410,7 @@ pub fn relative_path(base_dir: &Path, target: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ustx::{UNote, UVoicePart};
+    use crate::ustx::UTickRange;
 
     #[test]
     fn project_round_trips_through_yaml() {
@@ -345,6 +427,154 @@ mod tests {
         assert_eq!(loaded.expressions.len(), project.expressions.len());
         assert!(yaml.starts_with("name: New Project\ncomment: \"\"\noutput_dir: Vocal\n"));
         assert!(yaml.contains("voice_parts:\n- duration: 1920\n  name: New Part\n"));
+    }
+
+    const UTAUV_PROJECT: &str = "name: utauv
+ustx_version: 0.10
+future_project_key: kept
+tracks:
+- phonemizer: OpenUtau.Core.DefaultPhonemizer
+  track_name: Track1
+  future_track_key: {a: 1}
+voice_parts:
+- duration: 960
+  name: Part
+  track_no: 0
+  position: 0
+  notes:
+  - position: 0
+    duration: 480
+    tone: 60
+    lyric: la
+    vibrato: {length: 50, period: 175, depth: 25, in: 10, out: 10, shift: 0, drift: 0, vol_link: 0, variation: 1.5, pitch_variation: 0.25, variation_freq: 3, variation_seed: 12345}
+    tuning: 0
+    diff_singer_retake: 2
+    phoneme_expressions:
+    - {index: 0, abbr: xsyc, value: 1}
+    phoneme_overrides:
+    - index: 0
+      offset: 10
+      future_override_key: 7
+    future_note_key: [1, 2]
+  curves: []
+  masked_curves: []
+  preserved_ranges:
+  - start: 0
+    end: 480
+  - start: 600
+    end: 900
+  future_part_key: true
+wave_parts:
+- name: Wave
+  track_no: 0
+  position: 0
+  relative_path: a.wav
+  future_wave_key: \"x\"
+";
+
+    #[test]
+    fn utauv_fields_round_trip() {
+        let mut project = from_yaml(UTAUV_PROJECT, "test.ustx").unwrap();
+        let yaml = to_yaml(&mut project).unwrap();
+        let loaded = from_yaml(&yaml, "test.ustx").unwrap();
+
+        let part = loaded.parts[0].as_voice().unwrap();
+        assert_eq!(part.preserved_ranges, Some(vec![UTickRange::new(0, 480), UTickRange::new(600, 900)]));
+        let note = &part.notes[0];
+        assert_eq!(note.diff_singer_retake, 2);
+        assert_eq!(note.vibrato.variation(), 1.5);
+        assert_eq!(note.vibrato.pitch_variation(), 0.25);
+        assert_eq!(note.vibrato.variation_freq(), 3.0);
+        assert_eq!(note.vibrato.variation_seed(), 12345);
+        assert_eq!(note.phoneme_expressions[0].abbr, abbr::XSYC);
+        assert_eq!(loaded.tracks[0].phonemizer.as_deref(), Some("OpenUtau.Core.DefaultPhonemizer"));
+        assert!(yaml.contains(
+            "vibrato: {length: 50, period: 175, depth: 25, in: 10, out: 10, shift: 0, drift: 0, vol_link: 0, variation: 1.5, pitch_variation: 0.25, variation_freq: 3, variation_seed: 12345}\n    tuning: 0\n    diff_singer_retake: 2\n"
+        ));
+        assert!(yaml.contains("  masked_curves: []\n  preserved_ranges:\n  - start: 0\n    end: 480\n"));
+    }
+
+    #[test]
+    fn parts_without_preserved_ranges_do_not_gain_the_field() {
+        let mut project = create();
+        project.parts.push(UPart::Voice(UVoicePart::default()));
+        let yaml = to_yaml(&mut project).unwrap();
+        assert!(!yaml.contains("preserved_ranges"));
+    }
+
+    #[test]
+    fn unknown_keys_round_trip() {
+        let mut project = from_yaml(UTAUV_PROJECT, "test.ustx").unwrap();
+        let yaml = to_yaml(&mut project).unwrap();
+        let reloaded = from_yaml(&yaml, "test.ustx").unwrap();
+
+        let get = |m: &serde_yaml::Mapping, k: &str| m.get(k).cloned();
+        let value = |text: &str| serde_yaml::from_str::<serde_yaml::Value>(text).unwrap();
+        for p in [&project, &reloaded] {
+            assert_eq!(p.unknown_keys.len(), 1);
+            assert_eq!(get(&p.unknown_keys, "future_project_key"), Some(value("kept")));
+            assert_eq!(p.tracks[0].unknown_keys.len(), 1);
+            assert_eq!(get(&p.tracks[0].unknown_keys, "future_track_key"), Some(value("{a: 1}")));
+            let part = p.parts[0].as_voice().unwrap();
+            assert_eq!(part.unknown_keys.len(), 1);
+            assert_eq!(get(&part.unknown_keys, "future_part_key"), Some(value("true")));
+            assert_eq!(get(&part.notes[0].unknown_keys, "future_note_key"), Some(value("[1, 2]")));
+            assert_eq!(get(&part.notes[0].phoneme_overrides[0].unknown_keys, "future_override_key"), Some(value("7")));
+            let wave = p.parts[1].as_wave().unwrap();
+            assert_eq!(get(&wave.unknown_keys, "future_wave_key"), Some(value("x")));
+        }
+        assert!(yaml.contains("\nfuture_project_key: kept\n"));
+        assert!(yaml.contains("  voice_color_names:\n  - \"\"\n  future_track_key:\n"));
+        assert!(!yaml.contains("$unknown_keys"));
+    }
+
+    #[test]
+    fn new_project_has_cross_synthesis_color() {
+        let project = create();
+        let xsyc = project.expressions.get(abbr::XSYC).unwrap();
+        assert_eq!(xsyc.name, "cross synthesis color");
+        assert!(!project.expressions.contains_key("clry"));
+        assert!(project.unknown_keys.is_empty());
+    }
+
+    #[test]
+    fn vibrato_variation_is_clamped_like_the_original() {
+        let yaml = "name: v\nustx_version: 0.10\nvoice_parts:\n- notes:\n  - vibrato: {variation: 5, pitch_variation: -1, variation_freq: 0, variation_seed: -7}\n  - vibrato: {variation: -0.5, pitch_variation: 2.5, variation_freq: 20}\n";
+        let project = from_yaml(yaml, "v.ustx").unwrap();
+        let notes = &project.parts[0].as_voice().unwrap().notes;
+        let v = notes[0].vibrato;
+        assert_eq!((v.variation(), v.pitch_variation(), v.variation_freq(), v.variation_seed()), (2.0, 0.0, 0.1, -7));
+        let v = notes[1].vibrato;
+        assert_eq!((v.variation(), v.pitch_variation(), v.variation_freq(), v.variation_seed()), (0.0, 2.0, 8.0, 0));
+
+        let mut v = UNote::default().vibrato;
+        assert_eq!((v.variation(), v.pitch_variation(), v.variation_freq(), v.variation_seed()), (0.0, 0.0, 1.0, 0));
+        v.set_variation_freq(0.05);
+        assert_eq!(v.variation_freq(), 0.1);
+    }
+
+    #[test]
+    fn created_notes_get_a_non_negative_variation_seed() {
+        let project = create();
+        for _ in 0..16 {
+            assert!(project.create_note().vibrato.variation_seed() >= 0);
+        }
+    }
+
+    #[test]
+    fn auto_save_of_the_project_file_replaces_it_through_a_temp_file() {
+        let dir = std::env::temp_dir().join(format!("openutau-autosave-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("song.ustx");
+        std::fs::write(&path, "old").unwrap();
+        let mut project = create();
+        project.file_path = path.to_string_lossy().into_owned();
+
+        auto_save(&path, &mut project).unwrap();
+
+        assert!(load(&path).is_ok());
+        assert!(!dir.join("song.ustx.tmp").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

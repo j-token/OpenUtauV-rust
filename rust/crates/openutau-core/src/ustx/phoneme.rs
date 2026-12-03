@@ -20,6 +20,8 @@ pub struct UPhonemeOverride {
     pub attack_time_delta: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_time_delta: Option<f32>,
+    #[serde(rename = "$unknown_keys", skip_deserializing, skip_serializing_if = "serde_yaml::Mapping::is_empty")]
+    pub unknown_keys: serde_yaml::Mapping,
 }
 
 impl UPhonemeOverride {
@@ -198,7 +200,7 @@ impl UPhoneme {
     }
 
     pub fn voice_color2(&self, table: &ExpressionTable, note: &UNote) -> Option<String> {
-        self.option_value(table, note, abbr::CLRY, table.voice_color2.as_ref())
+        self.option_value(table, note, abbr::XSYC, table.voice_color2.as_ref())
     }
 
     fn option_value(

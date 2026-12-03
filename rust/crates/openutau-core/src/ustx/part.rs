@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use super::{abbr, ExpressionTable, UCurve, UExpression, UExpressionType, UMaskedCurve, UNote, UPhoneme, UTrack};
+use super::{abbr, ExpressionTable, UCurve, UExpression, UExpressionType, UMaskedCurve, UNote, UPhoneme, UTickRange, UTrack};
 use crate::util::TimeAxis;
 
 /// Stable identity of a part, surviving clone / cut-paste / reload within a session.
@@ -30,6 +30,12 @@ pub struct UVoicePart {
     pub notes: Vec<UNote>,
     pub curves: Vec<UCurve>,
     pub masked_curves: Vec<UMaskedCurve>,
+    /// Part-relative tick ranges whose rendered audio a replaceable renderer should keep.
+    /// None when nothing is pinned, so existing projects do not gain an empty field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preserved_ranges: Option<Vec<UTickRange>>,
+    #[serde(rename = "$unknown_keys", skip_deserializing, skip_serializing_if = "serde_yaml::Mapping::is_empty")]
+    pub unknown_keys: serde_yaml::Mapping,
 
     #[serde(skip)]
     pub id: PartId,
@@ -54,6 +60,8 @@ impl Default for UVoicePart {
             notes: Vec::new(),
             curves: Vec::new(),
             masked_curves: Vec::new(),
+            preserved_ranges: None,
+            unknown_keys: serde_yaml::Mapping::new(),
             id: next_part_id(),
             phonemes: Vec::new(),
             phonemes_revision: 0,
@@ -544,6 +552,8 @@ pub struct UWavePart {
     pub trim: i32,
     pub fadein: i32,
     pub fadeout: i32,
+    #[serde(rename = "$unknown_keys", skip_deserializing, skip_serializing_if = "serde_yaml::Mapping::is_empty")]
+    pub unknown_keys: serde_yaml::Mapping,
 
     #[serde(skip)]
     pub id: PartId,
@@ -577,6 +587,7 @@ impl Default for UWavePart {
             trim: 0,
             fadein: 0,
             fadeout: 0,
+            unknown_keys: serde_yaml::Mapping::new(),
             id: next_part_id(),
             file_path: String::new(),
             missing: false,

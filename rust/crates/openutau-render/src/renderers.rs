@@ -31,6 +31,7 @@ pub fn supported_renderers(singer_type: USingerType) -> &'static [&'static str] 
         USingerType::Vogen => &[VOGEN],
         USingerType::DiffSinger => &[DIFFSINGER],
         USingerType::Voicevox => &[VOICEVOX],
+        USingerType::Neutrino | USingerType::Coeiroink => &[],
     }
 }
 

@@ -9,6 +9,11 @@ const FLOW_STRUCTS: [&str; 5] = ["PitchPoint", "UVibrato", "UExpression", "UGrap
 const VERBATIM: &str = "$openutau::yaml_writer::Verbatim";
 const FLOW: &str = "$openutau::yaml_writer::Flow";
 
+/// Struct field name whose mapping value is written as the enclosing struct's own entries, so keys a
+/// struct does not know survive a load and save. Declare the field with
+/// `#[serde(rename = "$unknown_keys", skip_deserializing, skip_serializing_if = "serde_yaml::Mapping::is_empty")]`.
+pub const UNKNOWN_KEYS: &str = "$unknown_keys";
+
 /// A scalar written exactly as given, for types whose YamlDotNet converter picks its own quoting.
 /// Other serializers see the plain string.
 pub struct Verbatim<'a>(pub &'a str);
@@ -473,7 +478,10 @@ impl ser::SerializeStruct for MapBuilder {
     type Ok = Node;
     type Error = Error;
     fn serialize_field<T: Serialize + ?Sized>(&mut self, key: &'static str, value: &T) -> Result<(), Error> {
-        self.entries.push((key.to_string(), value.serialize(NodeSerializer)?));
+        match (key, value.serialize(NodeSerializer)?) {
+            (UNKNOWN_KEYS, Node::Map(entries, _)) => self.entries.extend(entries),
+            (_, node) => self.entries.push((key.to_string(), node)),
+        }
         Ok(())
     }
     fn end(self) -> Result<Node, Error> {
@@ -515,8 +523,9 @@ pitch:
   - {x: -5, y: 0, shape: io}
   - {x: 5, y: 0, shape: io}
   snap_first: true
-vibrato: {length: 0, period: 175, depth: 25, in: 10, out: 10, shift: 0, drift: 0, vol_link: 0}
+vibrato: {length: 0, period: 175, depth: 25, in: 10, out: 10, shift: 0, drift: 0, vol_link: 0, variation: 0, pitch_variation: 0, variation_freq: 1, variation_seed: 0}
 tuning: 0
+diff_singer_retake: 0
 phoneme_expressions:
 - {index: 0, abbr: vel, value: 123}
 phoneme_overrides: []

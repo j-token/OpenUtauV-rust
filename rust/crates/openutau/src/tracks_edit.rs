@@ -615,11 +615,9 @@ pub fn imported_vocal_modes(project: &UProject, track_no: usize) -> Vec<String> 
     let Some(track) = project.tracks.get(track_no) else {
         return Vec::new();
     };
-    let renderer = renderers::renderer_for(track);
-    let supports = |descriptor: &UExpressionDescriptor| renderer.as_ref().is_some_and(|r| r.supports_expression(descriptor));
     let mut modes: Vec<String> = Vec::new();
     for curve in track_voice_parts(project, track_no).flat_map(|p| &p.curves) {
-        if !track.is_imported_vocal_mode_curve(curve, supports) {
+        if !is_imported_vocal_mode_curve(&curve.abbr) || curve.ys.iter().all(|&y| y == 0) {
             continue;
         }
         let Some(name) = track.exp_table.get(&curve.abbr).map(|d| d.name.clone()) else {
@@ -630,6 +628,20 @@ pub fn imported_vocal_modes(project: &UProject, track_no: usize) -> Vec<String> 
         }
     }
     modes
+}
+
+/// UtauV `MainWindow.IsImportedVocalModeCurve`: any curve that is not a built-in, voice color
+/// (`cl…`) or DiffSinger variance expression.
+fn is_imported_vocal_mode_curve(abbr: &str) -> bool {
+    use openutau_core::ustx::abbr;
+    use openutau_diffsinger::utils::{ENE, PEXP, VELC};
+    if abbr.get(..2).is_some_and(|prefix| prefix.eq_ignore_ascii_case("cl")) {
+        return false;
+    }
+    let own_expressions = [
+        abbr::DYN, abbr::PITD, abbr::TENC, abbr::BREC, abbr::GENC, abbr::VOIC, abbr::SHFC, abbr::CLR, abbr::XSYC, abbr::GRWC, abbr::RPIT, abbr::PITO, VELC, ENE, PEXP, "opec",
+    ];
+    !own_expressions.contains(&abbr)
 }
 
 /// The apply step of `RemapImportedVocalModesAsync`. `mappings` pairs the index into `""`
@@ -722,6 +734,16 @@ mod tests {
         let copy = part.curves.iter().find(|c| c.abbr == "cl02").unwrap();
         assert_eq!((copy.xs.clone(), copy.ys.clone()), (vec![0, 480], vec![100, 0]));
         assert_eq!(project.expressions["cl02"].name, "voice color soft");
+    }
+
+    #[test]
+    fn imported_vocal_modes_exclude_cl_curves_and_diffsinger_expressions_like_utauv() {
+        assert!(is_imported_vocal_mode_curve("pwr"));
+        assert!(is_imported_vocal_mode_curve("xsy"));
+        assert!(!is_imported_vocal_mode_curve("clear"));
+        assert!(!is_imported_vocal_mode_curve("cl01"));
+        assert!(!is_imported_vocal_mode_curve("velc"));
+        assert!(!is_imported_vocal_mode_curve("xsyc"));
     }
 
     #[test]

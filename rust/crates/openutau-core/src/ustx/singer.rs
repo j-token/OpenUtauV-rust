@@ -139,6 +139,8 @@ pub enum USingerType {
     Vogen,
     DiffSinger,
     Voicevox,
+    Neutrino,
+    Coeiroink,
 }
 
 impl USingerType {
@@ -149,6 +151,8 @@ impl USingerType {
             USingerType::Vogen => "vogen",
             USingerType::DiffSinger => "diffsinger",
             USingerType::Voicevox => "voicevox",
+            USingerType::Neutrino => "neutrino",
+            USingerType::Coeiroink => "coeiroink",
         }
     }
 
@@ -158,6 +162,8 @@ impl USingerType {
             "enunu" => USingerType::Enunu,
             "diffsinger" => USingerType::DiffSinger,
             "voicevox" => USingerType::Voicevox,
+            "neutrino" => USingerType::Neutrino,
+            "coeiroink" => USingerType::Coeiroink,
             _ => return None,
         })
     }

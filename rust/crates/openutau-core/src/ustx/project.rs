@@ -70,6 +70,13 @@ pub fn validate_render_settings(track: &mut UTrack) {
     track.render_settings_validated = true;
 }
 
+/// A value in `[0, i32::MAX)`, like `Random.Shared.Next()`.
+fn random_non_negative_i32() -> i32 {
+    use std::hash::BuildHasher;
+    let bits = std::collections::hash_map::RandomState::new().hash_one(());
+    (bits % i32::MAX as u64) as i32
+}
+
 pub struct NoHooks;
 
 impl ValidateHooks for NoHooks {
@@ -98,6 +105,8 @@ pub struct UProject {
     pub tempos: Vec<UTempo>,
     pub tracks: Vec<UTrack>,
     pub parts: Vec<UPart>,
+    /// Top-level ustx keys this version does not know, written back on save.
+    pub unknown_keys: serde_yaml::Mapping,
 
     pub file_path: String,
     pub saved: bool,
@@ -123,6 +132,7 @@ impl Default for UProject {
             tempos: vec![UTempo::new(0, 120.0)],
             tracks: vec![UTrack::named("Track1")],
             parts: Vec::new(),
+            unknown_keys: serde_yaml::Mapping::new(),
             file_path: String::new(),
             saved: false,
             time_axis: TimeAxis::default(),
@@ -182,6 +192,7 @@ impl UProject {
         let shape = presets.default_pitch_shape();
         note.pitch.add_point(PitchPoint::new(start, 0.0, shape));
         note.pitch.add_point(PitchPoint::new(start + length, 0.0, shape));
+        note.vibrato.set_variation_seed(random_non_negative_i32());
         note
     }
 
