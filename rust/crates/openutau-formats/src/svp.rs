@@ -171,14 +171,48 @@ struct SvpNote {
 
 type Points = Vec<(f64, f64)>;
 
+/// `SvpImportOptions`: which parts of an SVP to bring in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SvpImportOptions {
+    pub pitch: bool,
+    pub dynamics: bool,
+    pub tension: bool,
+    pub breathiness: bool,
+    pub gender: bool,
+    pub voicing: bool,
+    pub tone_shift: bool,
+    pub mouth_opening: bool,
+    pub vocal_modes: bool,
+    pub phoneme_hints: bool,
+    pub vibrato: bool,
+}
+
+impl Default for SvpImportOptions {
+    fn default() -> Self {
+        SvpImportOptions {
+            pitch: true,
+            dynamics: true,
+            tension: true,
+            breathiness: true,
+            gender: true,
+            voicing: true,
+            tone_shift: true,
+            mouth_opening: true,
+            vocal_modes: true,
+            phoneme_hints: true,
+            vibrato: true,
+        }
+    }
+}
+
 /// `SVP.Load` and `SVP2.Load`.
-pub fn load(file: &Path, is_sv2: bool, env: &dyn ImportEnv) -> Result<UProject> {
+pub fn load(file: &Path, is_sv2: bool, options: &SvpImportOptions, env: &dyn ImportEnv) -> Result<UProject> {
     let kind = if is_sv2 { "SV2" } else { "SVP" };
     let parse = || -> Result<UProject> {
         let bytes = std::fs::read(file).with_context(|| format!("Failed to open {}", file.display()))?;
         let text = openutau_classic::text::decode(&bytes, encoding_rs::UTF_8);
         let svp: SvpProject = serde_json::from_str(text.trim_end_matches('\0'))?;
-        convert(svp, file, is_sv2, env)
+        convert(svp, file, is_sv2, options, env)
     };
     parse().map_err(|e| anyhow!("Error loading {kind} file: {e}"))
 }
@@ -195,7 +229,7 @@ fn round_to_int(value: f64) -> i32 {
     value.round_ties_even() as i32
 }
 
-fn convert(svp: SvpProject, file: &Path, is_sv2: bool, env: &dyn ImportEnv) -> Result<UProject> {
+fn convert(svp: SvpProject, file: &Path, is_sv2: bool, options: &SvpImportOptions, env: &dyn ImportEnv) -> Result<UProject> {
     let mut project = UProject::default();
     add_default_expressions(&mut project);
     project.register_expression(D::curve("tension (curve)", abbr::TENC, -100.0, 100.0, 0.0));
@@ -247,6 +281,7 @@ fn convert(svp: SvpProject, file: &Path, is_sv2: bool, env: &dyn ImportEnv) -> R
             library_groups: &library_groups,
             blicks_per_tick,
             is_sv2,
+            options,
             track_no: 0,
             singer_name: String::new(),
             has_content: false,
@@ -289,6 +324,7 @@ struct TrackConverter<'a> {
     library_groups: &'a IndexMap<String, SvpGroup>,
     blicks_per_tick: f64,
     is_sv2: bool,
+    options: &'a SvpImportOptions,
     track_no: usize,
     singer_name: String,
     has_content: bool,
@@ -371,6 +407,7 @@ impl TrackConverter<'_> {
     fn add_voice_part(&mut self, reference: &SvpRef, group: &SvpGroup) {
         let bpt = self.blicks_per_tick;
         let is_sv2 = self.is_sv2;
+        let options = self.options;
         let start_blick = reference.blick_offset;
         let part_pos_tick = round_to_int(start_blick as f64 / bpt).max(0);
         let name = group.name.clone().or_else(|| self.svp_track.name.clone()).unwrap_or_else(|| "Part".into());
@@ -412,7 +449,7 @@ impl TrackConverter<'_> {
                 note.lyric = format!("[{rest}]");
             }
 
-            if let Some(phonemes) = svp_note.phonemes.as_ref().filter(|p| !p.trim().is_empty()) {
+            if let Some(phonemes) = svp_note.phonemes.as_ref().filter(|p| options.phoneme_hints && !p.trim().is_empty()) {
                 phoneme_queue.clear();
                 phoneme_queue.extend(phonemes.split('+').map(str::trim).filter(|s| !s.is_empty()).map(String::from));
             } else if note.lyric != "+" && note.lyric != "+~" {
@@ -433,7 +470,7 @@ impl TrackConverter<'_> {
             let param = |get: fn(&SvpVoice) -> Option<f64>| attrs.and_then(get).or_else(|| voice.and_then(get));
 
             let vibrato_depth = param(|v| v.dF0Vbr);
-            if let Some(depth) = vibrato_depth.filter(|d| *d > 0.0) {
+            if let Some(depth) = vibrato_depth.filter(|d| options.vibrato && *d > 0.0) {
                 note.vibrato.set_depth((depth * 100.0) as f32);
                 note.vibrato.set_period((1000.0 / param(|v| v.fF0Vbr).unwrap_or(5.5)) as f32);
                 let note_ms = time_axis.tick_pos_to_ms_pos((part_pos_tick + tick_off) as f64)
@@ -529,18 +566,29 @@ impl TrackConverter<'_> {
 
         let project = &mut *self.project;
         let ai = AiPitch { relative: ai_pitch, absolute: ai_absolute_pitch, effective: ou_effective_pitch, manual_note_ranges };
-        finalize_merged_pitch(project, &mut part, abbr::PITD, &pitch, &ai);
-        combine_and_finalize(project, &mut part, abbr::DYN, &dynamics, 0.0, 10.0);
-        combine_and_finalize(project, &mut part, abbr::TENC, &tension, base_tension, 100.0);
-        combine_and_finalize(project, &mut part, abbr::BREC, &breathiness, base_breathiness, 100.0);
-        combine_and_finalize(project, &mut part, abbr::GENC, &gender, base_gender, 100.0);
-        combine_and_finalize(project, &mut part, abbr::VOIC, &voicing, base_voicing, 100.0);
-        combine_and_finalize(project, &mut part, abbr::SHFC, &tone_shift, base_tone_shift, 100.0);
-        if is_sv2 {
-            combine_and_finalize(project, &mut part, "opec", &opening, base_opening, 100.0);
+        if options.pitch {
+            finalize_merged_pitch(project, &mut part, abbr::PITD, &pitch, &ai);
+        }
+        let curves = [
+            (options.dynamics, abbr::DYN, &dynamics, 0.0, 10.0),
+            (options.tension, abbr::TENC, &tension, base_tension, 100.0),
+            (options.breathiness, abbr::BREC, &breathiness, base_breathiness, 100.0),
+            (options.gender, abbr::GENC, &gender, base_gender, 100.0),
+            (options.voicing, abbr::VOIC, &voicing, base_voicing, 100.0),
+            (options.tone_shift, abbr::SHFC, &tone_shift, base_tone_shift, 100.0),
+            (is_sv2 && options.mouth_opening, "opec", &opening, base_opening, 100.0),
+        ];
+        for (enabled, curve_abbr, points, base, multiplier) in curves {
+            if enabled {
+                combine_and_finalize(project, &mut part, curve_abbr, points, base, multiplier);
+            }
         }
 
-        let mode_names: IndexSet<String> = group_modes.keys().chain(track_modes.keys()).chain(base_modes.keys()).cloned().collect();
+        let mode_names: IndexSet<String> = if options.vocal_modes {
+            group_modes.keys().chain(track_modes.keys()).chain(base_modes.keys()).cloned().collect()
+        } else {
+            IndexSet::new()
+        };
         for mode in mode_names {
             let mode_abbr = mode.to_lowercase();
             if !project.expressions.contains_key(&mode_abbr) {
@@ -752,7 +800,7 @@ mod tests {
     use crate::DefaultImportEnv;
 
     fn load_wave_part(name: &str) -> UWavePart {
-        let project = load(&crate::test_file(&format!("Files/Svp/{name}")), false, &DefaultImportEnv).unwrap();
+        let project = load(&crate::test_file(&format!("Files/Svp/{name}")), false, &SvpImportOptions::default(), &DefaultImportEnv).unwrap();
         let waves: Vec<&UWavePart> = project.parts.iter().filter_map(UPart::as_wave).collect();
         assert_eq!(waves.len(), 1);
         waves[0].clone()
@@ -776,6 +824,89 @@ mod tests {
         assert!(part.duration > 0);
     }
 
+    fn load_json(json: &str, is_sv2: bool, options: &SvpImportOptions) -> UProject {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("openutau-formats-{}-{n}.svp", std::process::id()));
+        std::fs::write(&path, json).unwrap();
+        let result = load(&path, is_sv2, options, &DefaultImportEnv);
+        std::fs::remove_file(&path).unwrap();
+        result.unwrap()
+    }
+
+    const OPTIONS_SVP: &str = r#"{
+      "version": 153,
+      "time": { "meter": [{ "index": 0, "numerator": 4, "denominator": 4 }], "tempo": [{ "position": 0, "bpm": 120.0 }] },
+      "library": [],
+      "tracks": [{
+        "name": "Vocal",
+        "parameters": { "mouthOpening": { "points": [0, 0.5] } },
+        "mainRef": {
+          "groupID": "main", "blickOffset": 0, "pitchOffset": 0, "database": { "name": "S" }, "isInstrumental": false,
+          "voice": { "tension": 0.1, "dF0Vbr": 0.5, "vocalModeParams": { "Soft": 30 } },
+          "systemPitchDelta": { "points": [0, 10.0, 705600000, 10.0] }
+        },
+        "mainGroup": {
+          "uuid": "main", "name": "Main",
+          "notes": [
+            { "onset": 0, "duration": 705600000, "lyrics": "la", "phonemes": "l a", "pitch": 60 },
+            { "onset": 705600000, "duration": 705600000, "lyrics": "-", "phonemes": "", "pitch": 60 }
+          ],
+          "parameters": { "loudness": { "points": [0, 1.0] }, "breathiness": { "points": [0, 0.2] }, "gender": { "points": [0, 0.2] },
+                          "voicing": { "points": [0, 0.2] }, "toneShift": { "points": [0, 0.2] } }
+        }
+      }]
+    }"#;
+
+    fn curve_abbrs(project: &UProject) -> Vec<String> {
+        project.parts[0].as_voice().unwrap().curves.iter().map(|c| c.abbr.clone()).collect()
+    }
+
+    #[test]
+    fn import_options_default_to_everything() {
+        let project = load_json(OPTIONS_SVP, true, &SvpImportOptions::default());
+
+        assert_eq!(curve_abbrs(&project), vec![abbr::PITD, abbr::DYN, abbr::TENC, abbr::BREC, abbr::GENC, abbr::VOIC, abbr::SHFC, "opec", "soft"]);
+        let part = project.parts[0].as_voice().unwrap();
+        let lyrics: Vec<&str> = part.notes.iter().map(|n| n.lyric.as_str()).collect();
+        assert_eq!(lyrics, vec!["la [l a]", "+~"]);
+        assert!(part.notes.iter().all(|n| n.vibrato.length() > 0.0));
+    }
+
+    #[test]
+    fn import_options_turn_off_each_part() {
+        let options = SvpImportOptions {
+            pitch: false,
+            dynamics: false,
+            tension: false,
+            breathiness: false,
+            gender: false,
+            voicing: false,
+            tone_shift: false,
+            mouth_opening: false,
+            vocal_modes: false,
+            phoneme_hints: false,
+            vibrato: false,
+        };
+        let project = load_json(OPTIONS_SVP, true, &options);
+
+        assert!(curve_abbrs(&project).is_empty());
+        assert!(!project.expressions.contains_key("soft"));
+        let part = project.parts[0].as_voice().unwrap();
+        let notes: Vec<(i32, i32, &str)> = part.notes.iter().map(|n| (n.position, n.duration, n.lyric.as_str())).collect();
+        assert_eq!(notes, vec![(0, 480, "la"), (480, 480, "+~")]);
+        assert!(part.notes.iter().all(|n| n.vibrato.length() == 0.0));
+    }
+
+    #[test]
+    fn mouth_opening_option_only_drops_its_curve() {
+        let options = SvpImportOptions { mouth_opening: false, ..Default::default() };
+        let project = load_json(OPTIONS_SVP, true, &options);
+
+        assert!(!curve_abbrs(&project).contains(&"opec".to_string()));
+        assert!(curve_abbrs(&project).contains(&abbr::SHFC.to_string()));
+    }
+
     #[test]
     fn notes_lyrics_and_curves_are_imported() {
         let json = r#"{
@@ -796,12 +927,7 @@ mod tests {
             }
           }]
         }"#;
-        let path = std::env::temp_dir().join(format!("openutau-formats-{}.svp", std::process::id()));
-        std::fs::write(&path, json).unwrap();
-
-        let result = load(&path, false, &DefaultImportEnv);
-        std::fs::remove_file(&path).unwrap();
-        let project = result.unwrap();
+        let project = load_json(json, false, &SvpImportOptions::default());
 
         assert_eq!(project.time_signatures, vec![UTimeSignature::new(0, 3, 4)]);
         assert_eq!(project.tempos, vec![UTempo::new(0, 100.0)]);

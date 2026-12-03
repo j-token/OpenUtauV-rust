@@ -8,6 +8,7 @@ use openutau_core::ustx::{UPart, UProject};
 
 use openutau_classic::text::{decode, lines};
 
+use crate::svp::SvpImportOptions;
 use crate::ImportEnv;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub enum ProjectFormat {
     Ufdata,
     Musicxml,
     Svp,
+    Tssln,
+    Ccs,
 }
 
 const UST_MATCH: &str = "[#SETTING]";
@@ -62,24 +65,44 @@ pub fn detect_format_of_head(contents: &str) -> ProjectFormat {
     }
 }
 
+/// TSSLN and CCS are told by extension, everything else by its first lines.
+fn detect_format_of_file(file: &Path, contents: &str) -> ProjectFormat {
+    let ext = file.extension().map(|e| e.to_string_lossy().to_lowercase());
+    match ext.as_deref() {
+        Some("tssln") => ProjectFormat::Tssln,
+        Some("ccs") => ProjectFormat::Ccs,
+        _ => detect_format_of_head(contents),
+    }
+}
+
 pub fn detect_project_format(file: &Path) -> Result<ProjectFormat> {
-    Ok(detect_format_of_head(&head(file)?))
+    Ok(detect_format_of_file(file, &head(file)?))
 }
 
 /// `Formats.ReadProject`: loads files into a new project; several files are only allowed for UST.
 pub fn read_project(files: &[PathBuf], env: &dyn ImportEnv) -> Result<Option<UProject>> {
+    read_project_with_options(files, env, None)
+}
+
+/// `Formats.ReadProject` with the options the SVP import dialog chose; `None` imports everything.
+pub fn read_project_with_options(files: &[PathBuf], env: &dyn ImportEnv, svp_options: Option<&SvpImportOptions>) -> Result<Option<UProject>> {
     let Some(first) = files.first() else {
         return Ok(None);
     };
     let contents = head(first)?;
-    let project = match detect_format_of_head(&contents) {
+    let project = match detect_format_of_file(first, &contents) {
         ProjectFormat::Ustx => ustx::load(first)?,
         ProjectFormat::Vsq3 | ProjectFormat::Vsq4 => crate::vsqx::load(first)?,
         ProjectFormat::Ust => crate::ust::load(files, env)?,
         ProjectFormat::Midi => crate::midi::load_project(first)?,
         ProjectFormat::Ufdata => crate::ufdata::load(first)?,
         ProjectFormat::Musicxml => crate::musicxml::load_project(first)?,
-        ProjectFormat::Svp => crate::svp::load(first, contents.contains(SVP2_MATCH), env)?,
+        ProjectFormat::Svp => {
+            let options = svp_options.cloned().unwrap_or_default();
+            crate::svp::load(first, contents.contains(SVP2_MATCH), &options, env)?
+        }
+        ProjectFormat::Tssln => crate::tssln::load(first)?,
+        ProjectFormat::Ccs => crate::ccs::load(first)?,
         ProjectFormat::Unknown => bail!("Unknown file format"),
     };
     Ok(Some(project))
@@ -87,9 +110,13 @@ pub fn read_project(files: &[PathBuf], env: &dyn ImportEnv) -> Result<Option<UPr
 
 /// `Formats.ReadProjects`: each file loaded on its own, for importing tracks.
 pub fn read_projects(files: &[PathBuf], env: &dyn ImportEnv) -> Result<Vec<UProject>> {
+    read_projects_with_options(files, env, None)
+}
+
+pub fn read_projects_with_options(files: &[PathBuf], env: &dyn ImportEnv, svp_options: Option<&SvpImportOptions>) -> Result<Vec<UProject>> {
     let mut projects = Vec::new();
     for file in files {
-        if let Some(project) = read_project(std::slice::from_ref(file), env)? {
+        if let Some(project) = read_project_with_options(std::slice::from_ref(file), env, svp_options)? {
             projects.push(project);
         }
     }
@@ -181,6 +208,13 @@ mod tests {
         assert_eq!(format("Files/Svp/instrumental.svp"), ProjectFormat::Svp);
         assert_eq!(format("Files/MusicXML/61a-Lyrics.musicxml"), ProjectFormat::Musicxml);
         assert_eq!(format("Usts/_dummy.ust"), ProjectFormat::Ust);
+    }
+
+    #[test]
+    fn tssln_and_ccs_are_detected_by_extension() {
+        assert_eq!(detect_format_of_file(Path::new("a.TSSLN"), "[#SETTING]"), ProjectFormat::Tssln);
+        assert_eq!(detect_format_of_file(Path::new("dir/a.ccs"), ""), ProjectFormat::Ccs);
+        assert_eq!(detect_format_of_file(Path::new("a.xml"), "<Scenario>"), ProjectFormat::Unknown);
     }
 
     #[test]
