@@ -104,6 +104,8 @@ pub fn load_info(voicebank: &mut Voicebank, file_path: &Path, base_path: &Path) 
                 voicebank.singer_type = USingerType::Enunu;
             } else if dir.join(DSCONFIG_YAML).is_file() {
                 voicebank.singer_type = USingerType::DiffSinger;
+            } else if dir.join("metas.json").is_file() && dir.join("model").is_dir() {
+                voicebank.singer_type = USingerType::Coeiroink;
             } else if voicebank.singer_type != USingerType::Enunu {
                 voicebank.singer_type = USingerType::Classic;
             }
@@ -128,6 +130,8 @@ pub fn singer_type_from_name(name: &str) -> Option<USingerType> {
         "enunu" => USingerType::Enunu,
         "diffsinger" => USingerType::DiffSinger,
         "voicevox" => USingerType::Voicevox,
+        "neutrino" => USingerType::Neutrino,
+        "coeiroink" => USingerType::Coeiroink,
         _ => return None,
     })
 }
