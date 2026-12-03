@@ -16,6 +16,7 @@ use openutau_expression_graph::{can_drive_phoneme_expression, ExpressionGraphPro
 
 use crate::phrase::RenderPhrase;
 use crate::renderer::{GraphCapabilities, Renderer};
+use crate::sine_vowels;
 
 pub struct NoteSource {
     pub index: usize,
@@ -446,6 +447,8 @@ pub struct PhraseSource {
     pub phonemes: Vec<PhonemeSource>,
     /// Half-open `[start, end)` index ranges into `phonemes`.
     pub phrase_groups: Vec<(usize, usize)>,
+    /// Absolute tick ranges whose rendered audio should be kept.
+    pub preserved_ranges: Vec<(i32, i32)>,
 
     /// The track's expression graph; `None` when it has none or it can't run.
     pub expression_graph: Option<ExpressionGraphProgram>,
@@ -574,6 +577,13 @@ impl PhraseSource {
             resolution: project.resolution(),
             phonemes: phoneme_sources,
             phrase_groups,
+            preserved_ranges: part
+                .preserved_ranges
+                .iter()
+                .flatten()
+                .filter(|r| r.end > r.start)
+                .map(|r| (part.position + r.start, part.position + r.end))
+                .collect(),
             axis,
             expression_graph,
             graph_inputs,
@@ -660,24 +670,50 @@ fn group_phonemes(project: &UProject, track: &UTrack, renderer: &dyn Renderer, p
     groups
 }
 
-fn is_slur(lyric: &str) -> bool {
-    lyric.starts_with("+~") || lyric.starts_with("+*")
+fn is_slur_extension(note: &NoteSource) -> bool {
+    note.extends.is_some() && (note.lyric.starts_with("+~") || note.lyric.starts_with("+*"))
+}
+
+/// Note chains (a head note and its slur extensions) grouped into phrases. In mostly Japanese
+/// lyrics a bare vowel touching the previous chain continues its phrase.
+fn sine_groups(notes: &[NoteSource]) -> Vec<Vec<usize>> {
+    let lead_notes: Vec<&NoteSource> = notes.iter().filter(|n| n.extends.is_none() && !n.overlap_error).collect();
+    let mora_notes = lead_notes.iter().filter(|n| sine_vowels::get_vowel(&n.lyric).is_some()).count();
+    let japanese_lyrics = !lead_notes.is_empty() && mora_notes * 10 >= lead_notes.len() * 3;
+    let mut phrases = Vec::new();
+    let mut group: Vec<usize> = Vec::new();
+    for note in notes.iter().filter(|n| !n.overlap_error && !is_slur_extension(n)) {
+        let mut chain = vec![note.index];
+        let mut next = notes[note.index].next;
+        while let Some(n) = next.filter(|&n| is_slur_extension(&notes[n])) {
+            chain.push(n);
+            next = notes[n].next;
+        }
+        let mergeable = japanese_lyrics
+            && sine_vowels::is_bare_vowel(&notes[chain[0]].lyric)
+            && group.last().is_some_and(|&last| notes[last].end == notes[chain[0]].position);
+        if !mergeable && !group.is_empty() {
+            phrases.push(std::mem::take(&mut group));
+        }
+        group.extend(chain);
+    }
+    if !group.is_empty() {
+        phrases.push(group);
+    }
+    phrases
 }
 
 fn sine_phonemes(notes: &[NoteSource], axis: &TimeAxis, part_position: i32) -> (Vec<PhonemeSource>, Vec<(usize, usize)>) {
     let mut phonemes = Vec::new();
     let mut groups = Vec::new();
-    let mut group_start = 0;
-    for note in notes.iter().filter(|n| !n.overlap_error) {
-        let continues_phrase = note.extends.is_some() && is_slur(&note.lyric);
-        if !continues_phrase && phonemes.len() > group_start {
-            groups.push((group_start, phonemes.len()));
-            group_start = phonemes.len();
+    for group in sine_groups(notes) {
+        let start = phonemes.len();
+        for index in group {
+            let note = &notes[index];
+            let phoneme = sine_vowels::get_vowel(&note.lyric).map_or_else(|| "sine".to_string(), String::from);
+            phonemes.push(PhonemeSource::for_note(note, axis, part_position, &phoneme));
         }
-        phonemes.push(PhonemeSource::for_note(note, axis, part_position, "sine"));
-    }
-    if phonemes.len() > group_start {
-        groups.push((group_start, phonemes.len()));
+        groups.push((start, phonemes.len()));
     }
     (phonemes, groups)
 }

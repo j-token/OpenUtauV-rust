@@ -8,7 +8,7 @@ use anyhow::{anyhow, bail};
 use once_cell::sync::Lazy;
 use openutau_audio::format;
 use openutau_audio::sample_provider::{read_all, VecSampleProvider, WdlResamplingProvider};
-use openutau_core::ustx::{abbr, SingerRef, UExpressionDescriptor, UPhoneme, UProject, URenderSettings, USingerType, UTrack};
+use openutau_core::ustx::{abbr, Singer, SingerRef, UExpressionDescriptor, UPhoneme, UProject, URenderSettings, USingerType, UTrack};
 use openutau_core::util::music_math;
 use openutau_core::util::path_manager::PathManager;
 use openutau_core::util::preferences;
@@ -21,6 +21,8 @@ use parking_lot::Mutex;
 use crate::cache::DiffSingerCache;
 use crate::retake;
 use crate::singer::DiffSingerSinger;
+use crate::take::{self, DiffSingerTake, TakeCondition};
+use crate::{take_composer, take_reroll};
 use crate::tensor::{NamedTensor, TensorData};
 use crate::utils::{self, ENE, HEAD_FRAMES, PEXP, TAIL_FRAMES, VELC};
 use crate::variance::speedup_dividing_1000;
@@ -52,8 +54,56 @@ fn format_f2(value: f64) -> String {
 }
 
 /// The wav cache of a render, named by the phrase hash and the sampling settings.
-pub fn wav_cache_name(phrase_hash: u64, depth: f64, steps: i32) -> String {
-    format!("ds-{phrase_hash:016x}-depth{}-steps{steps}.wav", format_f2(depth))
+pub fn render_cache_file_name(phrase_hash: u64, depth: f64, acoustic_steps: i32, variance_steps: i32, local_variance_patch: bool) -> String {
+    let patch_suffix = if local_variance_patch { "-vpatch1" } else { "" };
+    format!("ds-{phrase_hash:016x}-depth{}-steps{acoustic_steps}-vsteps{variance_steps}{patch_suffix}.wav", format_f2(depth))
+}
+
+/// The take tag (`-t<key>-p<preserve hash>`) and re-roll generation inserted after the phrase
+/// hash, so neither can be served from audio rendered under another take or protection.
+pub fn take_locked_file_name(base: &str, take_tag: &str, generation: &str) -> String {
+    if take_tag.is_empty() && generation.is_empty() {
+        return base.to_string();
+    }
+    let split = "ds-".len() + 16;
+    format!("{}{take_tag}{generation}{}", &base[..split], &base[split..])
+}
+
+/// Distinguishes re-roll wav names across process starts, where the nonce resets.
+static SESSION_TAG: Lazy<String> = Lazy::new(|| {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let seed = format!("{nanos}-{}", std::process::id());
+    format!("{:08x}", xxhash_rust::xxh64::xxh64(seed.as_bytes(), 0) as u32)
+});
+
+/// The take-lock inputs of one render.
+struct TakeRequest {
+    lock: bool,
+    key: u64,
+    reroll_ranges: Option<Vec<(i32, i32)>>,
+    preserved_ranges: Vec<(i32, i32)>,
+}
+
+fn read_cached_render(wav_path: &Path) -> Option<Vec<f32>> {
+    if !wav_path.is_file() {
+        return None;
+    }
+    match format::open_file(wav_path).and_then(|wave| format::get_mono_samples(&wave)) {
+        Ok(samples) => Some(samples),
+        Err(e) => {
+            log::error!("Failed to read cached render, re-rendering. {e:#}");
+            None
+        }
+    }
+}
+
+fn write_cached_render(wav_path: &Path, samples: &[f32]) -> anyhow::Result<()> {
+    let mut temp = wav_path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = std::path::PathBuf::from(temp);
+    format::write_mono16_wav(&temp, samples)?;
+    std::fs::rename(&temp, wav_path)?;
+    Ok(())
 }
 
 /// The real depth: the preference capped by the model's maximum when it has variable depth.
@@ -165,7 +215,14 @@ impl DiffSingerRenderer {
         DiffSingerRenderer
     }
 
-    fn invoke_diffsinger(&self, phrase: &RenderPhrase, depth: f64, steps: i32, context: &RenderContext) -> anyhow::Result<Option<Vec<f32>>> {
+    fn invoke_diffsinger(
+        &self,
+        phrase: &RenderPhrase,
+        depth: f64,
+        steps: i32,
+        context: &RenderContext,
+        take: &TakeRequest,
+    ) -> anyhow::Result<(Option<Vec<f32>>, Option<DiffSingerTake>)> {
         let singer = ds_singer(phrase)?;
         let config = &singer.ds_config;
         let is_unset = |value: &Option<String>| value.as_deref().map_or(true, str::is_empty);
@@ -192,11 +249,14 @@ impl DiffSingerRenderer {
         let f0 = utils::to_f32(sample(Some(&phrase.pitches), 0.0, &|x| music_math::tone_to_freq(x * 0.01), total_frames));
         let tone_shift = sample(phrase.tone_shift.as_deref().map(Vec::as_slice), 0.0, &|x| x, total_frames);
         let shifted_f0: Vec<f32> = f0.iter().zip(&tone_shift).map(|(x, d)| x * 2f64.powf(d / 1200.0) as f32).collect();
+        let acoustic_f0 = if vocoder.config.pitch_controllable { shifted_f0 } else { f0.clone() };
+        // Everything the acoustic model consumes, per frame, for take diffing.
+        let mut conditions = vec![TakeCondition::new("f0", acoustic_f0.clone(), 1)];
 
         let mut inputs = vec![
             NamedTensor::int64_row("tokens", tokens),
             NamedTensor::int64_row("durations", durations.iter().map(|&d| d as i64).collect()),
-            NamedTensor::float_row("f0", if vocoder.config.pitch_controllable { shifted_f0 } else { f0.clone() }),
+            NamedTensor::float_row("f0", acoustic_f0),
         ];
         inputs.extend(acoustic_sampling_inputs(config, depth, steps));
         if config.use_lang_id {
@@ -206,7 +266,7 @@ impl DiffSingerRenderer {
             inputs.push(NamedTensor::int64_row("languages", language_ids));
         }
         if config.speakers.is_some() {
-            inputs.push(singer.speaker_embed_manager().phrase_speaker_embed_by_frame(
+            let spk_embed = singer.speaker_embed_manager().phrase_speaker_embed_by_frame(
                 phrase,
                 singer.subbank_list(),
                 &durations,
@@ -214,7 +274,10 @@ impl DiffSingerRenderer {
                 total_frames,
                 HEAD_FRAMES,
                 TAIL_FRAMES,
-            )?);
+            )?;
+            let width = spk_embed.shape.get(2).copied().unwrap_or(1).max(1) as usize;
+            conditions.push(TakeCondition::new("spk_embed", spk_embed.as_float()?.to_vec(), width));
+            inputs.push(spk_embed);
         }
         if config.use_key_shift_embed {
             let range = config
@@ -229,13 +292,16 @@ impl DiffSingerRenderer {
                 &|x| if x < 0.0 { -x * positive_scale as f64 } else { -x * negative_scale as f64 },
                 total_frames,
             );
-            inputs.push(NamedTensor::float_row("gender", utils::to_f32(gender)));
+            let gender = utils::to_f32(gender);
+            conditions.push(TakeCondition::new("gender", gender.clone(), 1));
+            inputs.push(NamedTensor::float_row("gender", gender));
         }
         if config.use_speed_embed {
             let velocity = match phrase.curves.iter().find(|(abbr, _)| abbr == VELC) {
                 Some((_, curve)) => utils::to_f32(sample(Some(curve), 1.0, &|x| 2f64.powf((x - 100.0) / 100.0), total_frames)),
                 None => vec![1.0; total_frames],
             };
+            conditions.push(TakeCondition::new("velocity", velocity.clone(), 1));
             inputs.push(NamedTensor::float_row("velocity", velocity));
         }
         if config.use_breathiness_embed || config.use_energy_embed || config.use_voicing_embed || config.use_tension_embed {
@@ -243,7 +309,7 @@ impl DiffSingerRenderer {
                 bail!("This singer has no variance predictor but its acoustic model requires one.");
             }
             if context.cancellation.is_cancelled() {
-                return Ok(None);
+                return Ok((None, None));
             }
             let variance = singer.variance_predictor()?.ok_or_else(|| anyhow!("This singer has no variance predictor."))?;
             let variance_result = variance.process(phrase, singer.subbank_list())?;
@@ -275,37 +341,114 @@ impl DiffSingerRenderer {
                     frame_ms,
                 )
                 .unwrap_or_default();
-                let values = predicted.iter().zip(&user).map(|(&p, &u)| utils::apply_variance_delta(curve_abbr, p, u)).collect();
+                let values: Vec<f32> = predicted.iter().zip(&user).map(|(&p, &u)| utils::apply_variance_delta(curve_abbr, p, u)).collect();
+                conditions.push(TakeCondition::new(name, values.clone(), 1));
                 inputs.push(NamedTensor::float_row(name, values));
             }
         }
 
-        acoustic_model.verify_input_names(&inputs)?;
-        let tensor_cache = preferences::get().diff_singer_tensor_cache;
-        let acoustic_cache = tensor_cache.then(|| DiffSingerCache::new(acoustic_hash, &inputs));
-        let Some(acoustic_outputs) = run_cached(acoustic_cache.as_ref(), phrase, context, || acoustic_model.run(&inputs))? else {
-            return Ok(None);
-        };
-        let mut mel = acoustic_outputs.into_iter().next().ok_or_else(|| anyhow!("The acoustic model has no output."))?;
-        if let (Some(k), TensorData::Float(values)) = (mel_base_factor(&vocoder.config.mel_base, config.mel_base())?, &mut mel.data) {
-            values.iter_mut().for_each(|v| *v *= k);
+        // Take lock: frames whose conditioning did not change keep the old mel, so a local edit
+        // stays local however far the model's attention reaches.
+        let bins = config.num_mel_bins.max(0) as usize;
+        let fade_frames = HEAD_FRAMES + TAIL_FRAMES;
+        let mut previous = None;
+        let mut weights = None;
+        if take.lock && take.key != 0 {
+            if let Some(candidate) = take::store()
+                .try_load(take.key)
+                .filter(|c| c.is_compatible(total_frames, bins, frame_ms, &conditions, acoustic_hash, vocoder.hash))
+            {
+                let mut changed = take_composer::diff_conditions(&candidate.conditions, &conditions, total_frames);
+                let phrase_start_ms = phrase.position_ms - (HEAD_FRAMES as f32 * frame_ms) as f64;
+                if let Some(ranges) = &take.reroll_ranges {
+                    for (start, end) in take_composer::to_frame_ranges(ranges, &phrase.time_axis, phrase_start_ms, frame_ms, total_frames) {
+                        changed[start..end].fill(true);
+                    }
+                }
+                let mut w = take_composer::build_weights(&changed, fade_frames, total_frames);
+                if !take.preserved_ranges.is_empty() {
+                    let protect =
+                        take_composer::to_frame_ranges(&take.preserved_ranges, &phrase.time_axis, phrase_start_ms, frame_ms, total_frames);
+                    take_composer::apply_protect(&mut w, &protect, fade_frames);
+                }
+                previous = Some(candidate);
+                weights = Some(w);
+            }
         }
-        mel.name = "mel".into();
 
-        let vocoder_inputs = vec![mel, NamedTensor::float_row("f0", f0)];
+        let tensor_cache = preferences::get().diff_singer_tensor_cache;
+        let (mel, vocoder_f0) = match (&previous, &weights) {
+            (Some(previous), Some(weights)) if take_composer::is_all_old(weights) => (previous.mel.clone(), previous.f0.clone()),
+            _ => {
+                // A reroll asks for a new sample from the same inputs; the tensor cache would hand
+                // back the previous one.
+                let acoustic_cache = (tensor_cache && take.reroll_ranges.is_none()).then(|| DiffSingerCache::new(acoustic_hash, &inputs));
+                let Some(acoustic_outputs) = run_cached(acoustic_cache.as_ref(), phrase, context, || {
+                    acoustic_model.verify_input_names(&inputs)?;
+                    acoustic_model.run(&inputs)
+                })?
+                else {
+                    return Ok((None, None));
+                };
+                let mel = acoustic_outputs.into_iter().next().ok_or_else(|| anyhow!("The acoustic model has no output."))?;
+                if !mel.has_shape(&[1, total_frames as i64, bins as i64]) {
+                    bail!(
+                        "The shape of acoustic output should be (1, {total_frames}, {bins}), but the actual shape is {}",
+                        mel.shape_string()
+                    );
+                }
+                let TensorData::Float(mut mel) = mel.data else {
+                    bail!("The acoustic output is not a float tensor.");
+                };
+                if let Some(k) = mel_base_factor(&vocoder.config.mel_base, config.mel_base())? {
+                    mel.iter_mut().for_each(|v| *v *= k);
+                }
+                match (&previous, &weights) {
+                    (Some(previous), Some(weights)) => (
+                        take_composer::blend_mel(&previous.mel, &mel, weights, total_frames, bins),
+                        take_composer::blend_f0(&previous.f0, &f0, weights, total_frames),
+                    ),
+                    _ => (mel, f0),
+                }
+            }
+        };
+
+        let vocoder_inputs = vec![
+            NamedTensor::float("mel", &[1, total_frames as i64, bins as i64], mel.clone()),
+            NamedTensor::float_row("f0", vocoder_f0.clone()),
+        ];
         let vocoder_cache = tensor_cache.then(|| DiffSingerCache::new(vocoder.hash, &vocoder_inputs));
         let Some(vocoder_outputs) = run_cached(vocoder_cache.as_ref(), phrase, context, || vocoder.model.run(&vocoder_inputs))? else {
-            return Ok(None);
+            return Ok((None, None));
         };
         let samples_tensor = vocoder_outputs.first().ok_or_else(|| anyhow!("The vocoder has no output."))?;
         if !samples_tensor.has_shape(&[1, -1]) {
             bail!("The shape of vocoder output should be (1, length), but the actual shape is {}", samples_tensor.shape_string());
         }
-        let samples = samples_tensor.as_float()?.to_vec();
+        let mut samples = samples_tensor.as_float()?.to_vec();
         if vocoder.config.sample_rate != 44100 {
-            return Ok(Some(resample_to_44100(samples, vocoder.config.sample_rate as u32)));
+            samples = resample_to_44100(samples, vocoder.config.sample_rate as u32);
         }
-        Ok(Some(samples))
+
+        // Store the conditioning that produced each frame; otherwise a later render diffs against
+        // edited values, sees no change and pins the stale mel under them.
+        if let (Some(previous), Some(weights)) = (&previous, &weights) {
+            conditions = take_composer::compose_conditions(&previous.conditions, conditions, weights);
+        }
+        let new_take = (take.lock && take.key != 0).then(|| DiffSingerTake {
+            key: take.key,
+            total_frames,
+            bins,
+            frame_ms,
+            mel,
+            f0: vocoder_f0,
+            conditions,
+            acoustic_hash,
+            vocoder_hash: vocoder.hash,
+            wav_file: None,
+            saved_utc_ticks: 0,
+        });
+        Ok((Some(samples), new_take))
     }
 
     /// C# `LoadRenderedPitch(phrase, pitchSteps, fastRealtime)`.
@@ -510,33 +653,111 @@ impl Renderer for DiffSingerRenderer {
     }
 
     fn render(&self, phrase: &RenderPhrase, context: &RenderContext) -> anyhow::Result<RenderResult> {
-        let _render_lock = RENDER_LOCK.lock();
-        let _dml_scope = onnx::enter_dml_scope();
         if context.cancellation.is_cancelled() {
             return Ok(RenderResult::default());
         }
         let mut result = self.layout(phrase)?;
         let singer = ds_singer(phrase)?;
-        let (preferred_depth, steps) = {
+        let (preferred_depth, steps, variance_steps, local_variance_patch, take_lock) = {
             let prefs = preferences::get();
-            (prefs.diff_singer_depth, prefs.diff_singer_steps)
+            (
+                prefs.diff_singer_depth,
+                prefs.diff_singer_steps,
+                prefs.diff_singer_steps_variance,
+                prefs.diff_singer_variance_local_pitch_patch,
+                prefs.diff_singer_take_lock,
+            )
         };
         let depth = render_depth(&singer.ds_config, preferred_depth)?;
-        let wav_path = PathManager::inst().cache_path.join(wav_cache_name(phrase.hash, depth, steps));
+        let cache_path = &PathManager::inst().cache_path;
+        let phrase_start_tick = phrase.time_axis.ms_pos_to_tick_pos(phrase.position_ms);
+        let phrase_end_tick = phrase.time_axis.ms_pos_to_tick_pos(phrase.end_ms);
+        let take_key = take::compute_key(
+            phrase,
+            &singer.id(),
+            context.track_no as i32,
+            phrase_start_tick,
+            singer.ds_config.frame_ms(),
+            singer.ds_config.num_mel_bins,
+            depth,
+            steps,
+            phrase.is_xsy_variant,
+        );
+        let reroll = take_lock.then(|| take_reroll::consume(context.track_no, phrase_start_tick, phrase_end_tick));
+        if take_lock {
+            phrase.add_cache_file(&cache_path.join(take::filename(take_key)));
+        }
+        let restore_reroll = || {
+            if let Some(reroll) = &reroll {
+                take_reroll::restore(context.track_no, reroll);
+            }
+        };
+        let take_tag = if take_lock {
+            let preserve_hash = take::compute_preserve_hash(&phrase.preserved_ranges, phrase_start_tick, phrase_end_tick);
+            format!("-t{take_key:016x}-p{preserve_hash:016x}")
+        } else {
+            String::new()
+        };
+        let generation = match &reroll {
+            Some(reroll) if reroll.nonce > 0 => format!("-g{}-s{}", reroll.nonce, *SESSION_TAG),
+            _ => String::new(),
+        };
+        let base_name = render_cache_file_name(phrase.hash, depth, steps, variance_steps, local_variance_patch);
+        let wav_name = take_locked_file_name(&base_name, &take_tag, &generation);
+        let wav_path = cache_path.join(&wav_name);
         phrase.add_cache_file(&wav_path);
         let phonemes: Vec<&str> = phrase.phones.iter().map(|p| p.phoneme.as_str()).collect();
         let progress_info =
             format!("Track {}: {DIFFSINGER} depth={} steps={steps} \"{}\"", context.track_no + 1, format_f2(depth), phonemes.join(" "));
-        if wav_path.is_file() {
-            match format::open_file(&wav_path).and_then(|wave| format::get_mono_samples(&wave)) {
-                Ok(samples) => result.samples = Some(samples),
-                Err(e) => log::error!("Failed to read cached render, re-rendering. {e:#}"),
+        // Without the lock a cached wav is reused; a take left from a locked session that points
+        // at other audio is stale and dropped.
+        let load_cached_render = || {
+            let samples = read_cached_render(&wav_path)?;
+            if let Some(cached_take) = take::store().try_load(take_key) {
+                if cached_take.wav_file.as_deref() != Some(wav_name.as_str()) {
+                    take::store().delete_if_matches(take_key, cached_take.wav_file.as_deref());
+                }
             }
+            Some(samples)
+        };
+        if !take_lock {
+            result.samples = load_cached_render();
         }
         if result.samples.is_none() {
-            result.samples = self.invoke_diffsinger(phrase, depth, steps, context)?;
-            if let Some(samples) = &result.samples {
-                format::write_mono16_wav(&wav_path, samples)?;
+            let _render_lock = RENDER_LOCK.lock();
+            let _dml_scope = onnx::enter_dml_scope();
+            if context.cancellation.is_cancelled() {
+                restore_reroll();
+                return Ok(RenderResult::default());
+            }
+            if !take_lock {
+                result.samples = load_cached_render();
+            }
+            if result.samples.is_none() {
+                let request = TakeRequest {
+                    lock: take_lock,
+                    key: take_key,
+                    reroll_ranges: reroll.as_ref().and_then(|r| r.ranges.clone()),
+                    preserved_ranges: phrase.preserved_ranges.to_vec(),
+                };
+                let (samples, new_take) = match self.invoke_diffsinger(phrase, depth, steps, context, &request) {
+                    Ok(outcome) => outcome,
+                    Err(e) => {
+                        restore_reroll();
+                        return Err(e);
+                    }
+                };
+                match &samples {
+                    Some(samples) => {
+                        write_cached_render(&wav_path, samples)?;
+                        if let Some(mut new_take) = new_take {
+                            new_take.wav_file = Some(wav_name.clone());
+                            take::store().save(new_take);
+                        }
+                    }
+                    None => restore_reroll(),
+                }
+                result.samples = samples;
             }
         }
         if result.samples.is_some() {
@@ -582,8 +803,19 @@ mod tests {
 
     #[test]
     fn wav_cache_names_round_depth_midpoints_away_from_zero() {
-        assert_eq!(wav_cache_name(0xab, 0.125, 20), "ds-00000000000000ab-depth0.13-steps20.wav");
-        assert_eq!(wav_cache_name(u64::MAX, 1.0, 5), "ds-ffffffffffffffff-depth1.00-steps5.wav");
+        assert_eq!(render_cache_file_name(0xab, 0.125, 20, 10, false), "ds-00000000000000ab-depth0.13-steps20-vsteps10.wav");
+        assert_eq!(render_cache_file_name(u64::MAX, 1.0, 5, 3, true), "ds-ffffffffffffffff-depth1.00-steps5-vsteps3-vpatch1.wav");
+    }
+
+    #[test]
+    fn take_tags_go_right_after_the_phrase_hash() {
+        let base = render_cache_file_name(0xab, 1.0, 20, 10, false);
+
+        assert_eq!(take_locked_file_name(&base, "", ""), base);
+        assert_eq!(
+            take_locked_file_name(&base, "-t0000000000000001-p0000000000000000", "-g2-sabcd1234"),
+            "ds-00000000000000ab-t0000000000000001-p0000000000000000-g2-sabcd1234-depth1.00-steps20-vsteps10.wav"
+        );
     }
 
     #[test]

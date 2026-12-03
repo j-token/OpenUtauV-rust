@@ -9,7 +9,7 @@ use openutau_classic::frq::OtoFrq;
 use openutau_classic::ClassicSinger;
 use openutau_core::ustx::{abbr, PitchPointShape, SingerRef, UOto, UTempo};
 use openutau_core::util::path_manager::PathManager;
-use openutau_core::util::{music_math, TimeAxis};
+use openutau_core::util::{music_math, preferences, TimeAxis};
 use openutau_expression_graph::{GraphContext, PhrasePitch};
 use parking_lot::Mutex;
 
@@ -23,6 +23,17 @@ pub const PITCH_INTERVAL: i32 = 5;
 /// Masks the hashes of an xsy secondary-variant render so its cache files stay distinct from the
 /// primary render's.
 pub(crate) const OTO2_HASH_MASK: u64 = 0x5858585858585858;
+
+type CacheFileDeletedHook = fn(&str);
+
+static CACHE_FILE_DELETED_HOOKS: once_cell::sync::Lazy<parking_lot::RwLock<Vec<CacheFileDeletedHook>>> =
+    once_cell::sync::Lazy::new(Default::default);
+
+/// Called with the name of every cache file `delete_cache_files` removes, for renderers that
+/// also hold the file in memory (the DiffSinger take store).
+pub fn on_cache_file_deleted(hook: fn(&str)) {
+    CACHE_FILE_DELETED_HOOKS.write().push(hook);
+}
 
 /// The `[start_ms, end_ms)` range (absolute ms) of a phrase's rendered audio, including the
 /// leading pre-utter and the release tail, matching the slot layout of the mix.
@@ -237,6 +248,10 @@ pub struct RenderPhrase {
     /// The curves the expression graph drove, in the curves' own units on the pitch grid, for
     /// display. Not part of the hash.
     pub driven_curves: Option<Arc<HashMap<String, Vec<f32>>>>,
+    /// Absolute tick ranges whose rendered audio the DiffSinger take lock keeps.
+    pub preserved_ranges: Arc<Vec<(i32, i32)>>,
+    /// The secondary oto render of an xsy cross-synthesis phrase.
+    pub is_xsy_variant: bool,
     pub pre_effect_hash: u64,
     pub hash: u64,
 
@@ -266,15 +281,26 @@ impl RenderPhrase {
     pub(crate) fn build(source: &PhraseSource, phonemes: &[PhonemeSource], phrase_start: usize, phrase_end: usize) -> Self {
         let phrase_phonemes = &phonemes[phrase_start..phrase_end];
         let notes_of = &source.notes;
-        let mut note_indices = source.phrase_notes(phrase_start, phrase_end);
-        let first = &notes_of[note_indices[0]];
-        if let Some(prev) = first.prev.filter(|&p| notes_of[p].end == first.position) {
-            note_indices.insert(0, prev);
-        }
-        let last = &notes_of[*note_indices.last().unwrap()];
-        if let Some(next) = last.next.filter(|&n| last.end == notes_of[n].position) {
-            note_indices.push(next);
-        }
+        let note_indices = if source.renderer.is_sine() {
+            let mut indices: Vec<usize> = Vec::new();
+            for index in phrase_phonemes.iter().filter_map(|p| p.note_index) {
+                if !indices.contains(&index) {
+                    indices.push(index);
+                }
+            }
+            indices
+        } else {
+            let mut note_indices = source.phrase_notes(phrase_start, phrase_end);
+            let first = &notes_of[note_indices[0]];
+            if let Some(prev) = first.prev.filter(|&p| notes_of[p].end == first.position) {
+                note_indices.insert(0, prev);
+            }
+            let last = &notes_of[*note_indices.last().unwrap()];
+            if let Some(next) = last.next.filter(|&n| last.end == notes_of[n].position) {
+                note_indices.push(next);
+            }
+            note_indices
+        };
 
         let part_position = source.part_position;
         let axis = source.axis.clone();
@@ -363,6 +389,8 @@ impl RenderPhrase {
             xsy: arc(sampled.xsy),
             curves: Arc::new(sampled.custom),
             driven_curves: sampled.driven.map(Arc::new),
+            preserved_ranges: Arc::new(source.preserved_ranges.clone()),
+            is_xsy_variant: false,
             pre_effect_hash: 0,
             hash: 0,
             renderer: source.renderer.clone(),
@@ -397,6 +425,10 @@ impl RenderPhrase {
         let mut writer = HashWriter::new();
         writer.string(&self.singer.as_ref().map(|s| s.id()).unwrap_or_default());
         writer.string(self.renderer.name());
+        if self.renderer.is_sine() {
+            // Turning the preference off has to invalidate phrases rendered while it was on.
+            writer.bool(preferences::get().play_sine_when_no_singer);
+        }
         writer.string(self.wavtool.as_deref().unwrap_or(""));
         // The C# time axis clone drops its timestamp, so phrases always hash 0 here.
         writer.i64(0);
@@ -439,7 +471,7 @@ impl RenderPhrase {
                 None => phone.clone(),
             })
             .collect();
-        RenderPhrase { phones, hash: self.hash ^ OTO2_HASH_MASK, ..self.clone() }
+        RenderPhrase { phones, hash: self.hash ^ OTO2_HASH_MASK, is_xsy_variant: true, ..self.clone() }
     }
 
     pub fn shares_cache_files_with(&self, other: &RenderPhrase) -> bool {
@@ -462,6 +494,7 @@ impl RenderPhrase {
     pub fn delete_cache_files(&self) {
         let names = std::mem::take(&mut *self.cache_files.lock());
         let cache_path = &PathManager::inst().cache_path;
+        let hooks = CACHE_FILE_DELETED_HOOKS.read().clone();
         if let Ok(entries) = std::fs::read_dir(cache_path) {
             for entry in entries.flatten() {
                 let file_name = entry.file_name().to_string_lossy().into_owned();
@@ -469,6 +502,7 @@ impl RenderPhrase {
                     if let Err(e) = std::fs::remove_file(entry.path()) {
                         log::error!("Failed to delete file {}: {e}", entry.path().display());
                     }
+                    hooks.iter().for_each(|hook| hook(&file_name));
                 }
             }
         }

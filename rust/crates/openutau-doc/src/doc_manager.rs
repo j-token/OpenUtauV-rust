@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use openutau_core::format::ustx;
 use openutau_core::ustx::{CurveSelection, UNote, UPart, UProject, ValidateOptions};
+use openutau_core::util::preferences::{self, AutosaveMode};
 
 use crate::command::{UCommand, UCommandGroup};
 use crate::notification::{Notification, Warning};
@@ -458,40 +459,72 @@ impl DocManager {
         Ok((dir, stem))
     }
 
-    /// Path of the autosave file, `<name>-autosave.ustx` beside the project or in the backups folder.
+    /// Path of the autosave file for the `Preferences.Autosave` mode.
     pub fn autosave_path(&self) -> Option<PathBuf> {
-        let (dir, stem) = self.backup_base().ok()?;
-        Some(dir.join(format!("{stem}-autosave.ustx")))
+        self.autosave_path_for(AutosaveMode::parse(&preferences::get().autosave)).ok()
     }
 
-    /// Writes the autosave copy if anything changed since the last one.
-    /// Returns a translation key for the progress bar, or an empty string.
+    /// `DocManager.getAutosavePath`.
+    pub fn autosave_path_for(&self, mode: AutosaveMode) -> std::io::Result<PathBuf> {
+        if self.project.file_path.is_empty() {
+            std::fs::create_dir_all(&self.backups_dir)?;
+            return Ok(self.backups_dir.join("Untitled-autosave.ustx"));
+        }
+        let (dir, stem) = self.backup_base()?;
+        Ok(match mode {
+            AutosaveMode::BackupsFolder => {
+                std::fs::create_dir_all(&self.backups_dir)?;
+                self.backups_dir.join(format!("{stem}-autosave.ustx"))
+            }
+            AutosaveMode::SaveInPlace => PathBuf::from(&self.project.file_path),
+            AutosaveMode::OverwriteAutosaveFile => {
+                let lower = stem.to_lowercase();
+                if ["-autosave", "-backup"].iter().any(|suffix| lower.ends_with(suffix)) {
+                    PathBuf::from(&self.project.file_path)
+                } else {
+                    dir.join(format!("{stem}-autosave.ustx"))
+                }
+            }
+            _ => dir.join(format!("{stem}-autosave.ustx")),
+        })
+    }
+
+    /// Writes the autosave copy if anything changed since the last one, in the
+    /// `Preferences.Autosave` mode. Returns a translation key for the progress bar, or an empty string.
     pub fn auto_save(&mut self) -> String {
+        let mode = AutosaveMode::parse(&preferences::get().autosave);
+        self.auto_save_with(mode);
+        String::new()
+    }
+
+    pub fn auto_save_with(&mut self, mode: AutosaveMode) {
+        if mode == AutosaveMode::Off {
+            return;
+        }
         let last = self.undo_queue.back().map(|g| g.id);
         if last == self.autosaved_point {
             log::info!("Autosave skipped.");
-            return String::new();
+            return;
         }
-        let (dir, stem) = match self.backup_base() {
-            Ok(base) => base,
+        let backup = match self.autosave_path_for(mode) {
+            Ok(path) => path,
             Err(e) => {
                 log::error!("Autosave failed. {e}");
-                return String::new();
+                return;
             }
         };
-        if stem.ends_with("-autosave") {
-            log::info!("Editing autosave file, not autosaving.");
-            return "errors.failed.autosave.isautosavefile".into();
-        }
-        let backup = dir.join(format!("{stem}-autosave.ustx"));
+        log::info!("Autosave {}.", backup.display());
         match ustx::auto_save(&backup, &mut self.project) {
             Ok(()) => {
                 log::info!("Autosaved {}.", backup.display());
                 self.autosaved_point = last;
+                if backup == Path::new(&self.project.file_path) {
+                    self.saved_point = self.autosaved_point;
+                    self.project.saved = true;
+                }
             }
             Err(e) => log::error!("Autosave failed. {e:?}"),
         }
-        String::new()
     }
 
     /// Writes `<name>-backup.ustx`; for the app's panic hook.

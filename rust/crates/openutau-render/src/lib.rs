@@ -17,6 +17,7 @@ pub mod real_curve;
 pub mod renderer;
 pub mod renderers;
 pub mod sine;
+pub mod sine_vowels;
 
 #[cfg(test)]
 mod tests;

@@ -32,8 +32,10 @@ impl SineRenderer {
         track.singer_ref.as_ref().map_or(true, |s| !s.found() || !s.loaded())
     }
 
+    /// Tracks without a usable singer always render with the fallback; it renders silence while
+    /// `PlaySineWhenNoSinger` is off.
     pub fn renderer_for(track: &UTrack) -> Option<Arc<dyn Renderer>> {
-        (Self::is_fallback_active(track) && preferences::get().play_sine_when_no_singer).then(Self::instance)
+        Self::is_fallback_active(track).then(Self::instance)
     }
 
     pub(crate) fn synthesize(&self, phrase: &RenderPhrase, result: &RenderResult, total_samples: usize) -> Vec<f32> {
@@ -91,7 +93,11 @@ impl Renderer for SineRenderer {
         if total_samples <= 0.0 || context.cancellation.is_cancelled() {
             return Ok(result);
         }
-        result.samples = Some(self.synthesize(phrase, &result, total_samples as usize));
+        result.samples = Some(if preferences::get().play_sine_when_no_singer {
+            self.synthesize(phrase, &result, total_samples as usize)
+        } else {
+            vec![0.0; total_samples as usize]
+        });
         context.progress.complete(phrase.phones.len() as i32, &progress_info);
         apply_dynamics(phrase, &mut result);
         context.events.waveform_ready();

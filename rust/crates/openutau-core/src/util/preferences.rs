@@ -547,6 +547,44 @@ pub struct MixFxUserPreset {
     pub fx: UMixFx,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutosaveMode {
+    BackupFile,
+    BackupsFolder,
+    OverwriteAutosaveFile,
+    SaveInPlace,
+    Off,
+}
+
+impl AutosaveMode {
+    pub const ALL: [AutosaveMode; 5] = [
+        AutosaveMode::BackupFile,
+        AutosaveMode::BackupsFolder,
+        AutosaveMode::OverwriteAutosaveFile,
+        AutosaveMode::SaveInPlace,
+        AutosaveMode::Off,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AutosaveMode::BackupFile => "BackupFile",
+            AutosaveMode::BackupsFolder => "BackupsFolder",
+            AutosaveMode::OverwriteAutosaveFile => "OverwriteAutosaveFile",
+            AutosaveMode::SaveInPlace => "SaveInPlace",
+            AutosaveMode::Off => "Off",
+        }
+    }
+
+    /// `Enum.TryParse` of `Preferences.Autosave`, falling back to `BackupFile`.
+    pub fn parse(value: &str) -> AutosaveMode {
+        let value = value.trim();
+        if let Ok(index) = value.parse::<i64>() {
+            return usize::try_from(index).ok().and_then(|i| Self::ALL.get(i).copied()).unwrap_or(AutosaveMode::BackupFile);
+        }
+        Self::ALL.into_iter().find(|mode| mode.name() == value).unwrap_or(AutosaveMode::BackupFile)
+    }
+}
+
 fn snake_to_pascal(key: &str) -> String {
     key.split('_')
         .map(|word| {

@@ -14,6 +14,7 @@ use crate::utils;
 
 pub struct SpeakerEmbedManager {
     hidden_size: usize,
+    has_speakers: bool,
     speakers: Vec<String>,
     root_path: PathBuf,
     /// One embedding of `hidden_size` values per speaker.
@@ -24,6 +25,7 @@ impl SpeakerEmbedManager {
     pub fn new(config: &DsConfig, root_path: &Path) -> SpeakerEmbedManager {
         SpeakerEmbedManager {
             hidden_size: config.hidden_size.max(0) as usize,
+            has_speakers: config.speakers.is_some(),
             speakers: config.speakers.clone().unwrap_or_default(),
             root_path: root_path.to_path_buf(),
             embeds: OnceCell::new(),
@@ -37,8 +39,15 @@ impl SpeakerEmbedManager {
             bail!("Speaker embed file {} not found", path.display());
         }
         let bytes = std::fs::read(&path).with_context(|| format!("Failed to read {}", path.display()))?;
-        if bytes.len() < self.hidden_size * 4 {
-            bail!("Unable to read beyond the end of the stream: {}", path.display());
+        let expected_length = self.hidden_size * 4;
+        if bytes.len() != expected_length {
+            bail!(
+                "Speaker embed file {} has invalid length: expected {expected_length} bytes ({} floats), got {} bytes. Check that the embed matches the hidden_size in {}.",
+                path.display(),
+                self.hidden_size,
+                bytes.len(),
+                self.root_path.join("dsconfig.yaml").display()
+            );
         }
         Ok(bytes[..self.hidden_size * 4].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
     }
@@ -50,6 +59,10 @@ impl SpeakerEmbedManager {
     /// The speaker named by a subbank suffix: an exact match, else the speaker whose trailing path
     /// segments are the suffix's, else (with a warning) the first speaker.
     pub fn speaker_index_by_suffix(&self, suffix: &str) -> anyhow::Result<usize> {
+        // Without speakers or a suffix there is no speaker to resolve; the first is the only choice.
+        if !self.has_speakers || suffix.is_empty() {
+            return Ok(0);
+        }
         if let Some(index) = self.speakers.iter().position(|s| s == suffix) {
             return Ok(index);
         }
@@ -81,8 +94,8 @@ impl SpeakerEmbedManager {
         self.embed(name, &mix)
     }
 
-    /// `[1, frames, hidden_size]`: each frame mixes the voice color curves, and the speaker of
-    /// its phone takes whatever weight the curves leave below 1.
+    /// `[1, frames, hidden_size]`: each frame starts from the speaker of its phone and moves
+    /// toward each voice color's speaker by that curve's amount, which may exceed 100%.
     #[allow(clippy::too_many_arguments)]
     pub fn phrase_speaker_embed_by_frame(
         &self,
@@ -121,15 +134,8 @@ impl SpeakerEmbedManager {
                 mix[frame][speaker] += weight as f32;
             }
         }
-        for (frame, weights) in mix.iter_mut().enumerate() {
-            let sum = weights.iter().map(|&w| w as f64).sum::<f64>() as f32;
-            if sum > 1.0 {
-                weights.iter_mut().for_each(|w| *w /= sum);
-            } else {
-                weights[default_speaker_by_frame[frame]] += 1.0 - sum;
-            }
-        }
-        self.embed("spk_embed", &mix)
+        let values = mix_speaker_embeds(&mix, &default_speaker_by_frame, self.speaker_embeds()?, self.hidden_size);
+        Ok(NamedTensor::float("spk_embed", &[1, total_frames as i64, self.hidden_size as i64], values))
     }
 
     fn embed(&self, name: &str, mix: &[Vec<f32>]) -> anyhow::Result<NamedTensor> {
@@ -148,9 +154,56 @@ impl SpeakerEmbedManager {
     }
 }
 
+/// `MixSpeakerEmbeds`: per frame, the default speaker's embedding plus each other speaker's
+/// amount of its difference from it.
+pub fn mix_speaker_embeds(amounts: &[Vec<f32>], default_speaker_by_frame: &[usize], embeds: &[Vec<f32>], hidden_size: usize) -> Vec<f32> {
+    let mut result = Vec::with_capacity(amounts.len() * hidden_size);
+    for (frame, frame_amounts) in amounts.iter().enumerate() {
+        let default_speaker = default_speaker_by_frame[frame];
+        let origin = &embeds[default_speaker];
+        let start = result.len();
+        result.extend_from_slice(&origin[..hidden_size]);
+        let dest = &mut result[start..];
+        for (speaker, &amount) in frame_amounts.iter().enumerate() {
+            if speaker == default_speaker || amount.abs() < 1e-8 {
+                continue;
+            }
+            for ((d, t), o) in dest.iter_mut().zip(&embeds[speaker]).zip(origin) {
+                *d += amount * (t - o);
+            }
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_colors_move_from_the_phone_speaker_and_may_overshoot() {
+        let embeds = vec![vec![0.0, 10.0], vec![2.0, 10.0]];
+        let amounts = vec![vec![0.0, 0.5], vec![0.0, 1.5], vec![0.7, 0.0]];
+
+        assert_eq!(mix_speaker_embeds(&amounts, &[0, 0, 0], &embeds, 2), vec![1.0, 10.0, 3.0, 10.0, 0.0, 10.0]);
+    }
+
+    #[test]
+    fn an_empty_suffix_or_missing_speakers_resolve_to_the_first_speaker() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(manager(&["a", "b"], dir.path()).speaker_index_by_suffix("").unwrap(), 0);
+        let no_speakers = SpeakerEmbedManager::new(&DsConfig::default(), dir.path());
+        assert_eq!(no_speakers.speaker_index_by_suffix("x").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_long_embedding_file_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.emb"), [1f32, 2.0, 3.0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+
+        let error = manager(&["a"], dir.path()).phrase_speaker_embed_by_phone("spk_embed", &["a".into()]).unwrap_err();
+        assert!(error.to_string().contains("has invalid length: expected 8 bytes (2 floats), got 12 bytes"));
+    }
 
     fn manager(speakers: &[&str], dir: &Path) -> SpeakerEmbedManager {
         let config = DsConfig { hidden_size: 2, speakers: Some(speakers.iter().map(|s| s.to_string()).collect()), ..DsConfig::default() };
@@ -180,7 +233,7 @@ mod tests {
     fn phones_take_the_embedding_of_their_speaker() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.emb"), [1f32, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
-        std::fs::write(dir.path().join("b.emb"), [3f32, 4.0, 9.0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+        std::fs::write(dir.path().join("b.emb"), [3f32, 4.0].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         let speakers = manager(&["a", "b"], dir.path());
 
         let tensor = speakers.phrase_speaker_embed_by_phone("spk_embed", &["b".into(), "a".into()]).unwrap();

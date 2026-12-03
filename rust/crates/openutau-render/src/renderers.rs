@@ -85,8 +85,8 @@ pub fn register_renderer(id: &str, renderer: Arc<dyn Renderer>) {
     RENDERER_CACHE.lock().insert(id.to_string(), Some(renderer));
 }
 
-/// The renderer a track renders with: the sine fallback when its singer is missing (or none
-/// when the fallback is off), else its configured renderer.
+/// The renderer a track renders with: the sine fallback when its singer is missing, else its
+/// configured renderer.
 pub fn renderer_for(track: &UTrack) -> Option<Arc<dyn Renderer>> {
     if SineRenderer::is_fallback_active(track) {
         return SineRenderer::renderer_for(track);

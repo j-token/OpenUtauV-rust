@@ -105,3 +105,59 @@ stateDiagram-v2
 ## 종료 조건
 
 위 검증이 통과하고, 테이크 잠금을 켠 상태로 프로젝트를 편집·저장·다시 열어도 확정된 결과가 유지된다.
+
+## 진행 (2026-12-03)
+
+### 완료
+
+- 자동저장
+  - 모드 5종(`AutosaveMode`)과 `AutosaveIntervalSec`를 구현했다(`DocManager::autosave_path_for`, `auto_save_with`).
+  - 앱 타이머는 1초마다 돌면서 간격이 지났는지 확인한다.
+  - 모드별 저장 경로는 단위 테스트로 확인했다.
+- 보존 구간
+  - `SetPreservedRangesCommand`를 구현했다(정렬·병합·빈 구간 제거, 실행 취소 지원).
+  - `RenderPhrase.preserved_ranges`가 절대 tick으로 들어간다.
+- DiffSinger 테이크 잠금
+  - 구현 파일:
+    - `take.rs`: 키, 보존 해시, DSTAKE2 파일, 메모리 LRU, 30일 정리
+    - `take_composer.rs`: 조건 비교, 가중치, 보존 보호, mel·f0 혼합
+    - `take_reroll.rs`: 다시 뽑기 대기열
+  - 렌더러는 `render`와 `invoke_diffsinger`에서 테이크를 합성하고, wav 파일 이름에 태그를 붙인다.
+  - 캐시 파일을 지우면 해당 테이크도 지운다.
+- Auto SP
+  - 첫 노트 앞 패딩을 바꿨다. 켜져 있으면 `clamp(AutoSPMs, 10, 200)`ms, 꺼져 있으면 500ms이다.
+- 끝 음소 연장
+  - UtauV 순서대로 검증한다(oto → 길이 → "Singer is not loaded." 복원).
+  - `ExtendEndingPhonemes`가 꺼져 있으면 노트 끝에서 자른다. 켜져 있으면 자음 길이만큼 다음 음소까지 늘린다.
+- 사인파 대체와 사인파 모음
+  - 쓸 수 있는 가수가 없으면 항상 사인 렌더러를 쓴다. `PlaySineWhenNoSinger`가 꺼져 있으면 무음을 낸다.
+  - 프레이즈 해시에 위 설정값이 들어간다.
+  - 슬러·맨모음은 C# `BuildSineGroups`대로 묶고, 음소 이름은 모음으로 정한다.
+  - 모음 판별은 WanaKana와 g2p-ja-mono를 쓴다. 의존 순환을 피하려고 diffsinger가 render에 등록한다.
+- DiffSinger 화자 임베드
+  - .emb 파일 길이를 검사한다.
+  - 접미사가 비었거나 speakers가 없으면 0번 화자를 쓴다.
+  - `MixSpeakerEmbeds`를 옮겼다. 음색 곡선이 100%를 넘어도 그대로 반영한다.
+
+### 미룸
+
+- Cross Pitch Blend(XPB)
+  - 필요한 작업:
+    - classic 가수의 피치 사다리(`GetPitchLadder`, `TryGetOtoForSubbank`)
+    - `RenderPhrase.xpbBanks/xpbLowerBank/xpbRatio`
+    - `RenderEngine.RenderXpb`
+    - CrossSynth DSP
+  - classic·engine 범위가 커서 이번 단계에서는 하지 않았다.
+- UVoicePart.FailPhraseSource, MarkSingerUsed, classic 가수 메모리 해제(`HoldsMemory`)
+  - 렌더 엔진·가수 관리자 수명 주기와 같이 옮겨야 한다.
+- 렌더 우선순위, 실시간 피치 서비스, `DiffSingerLocalRetaking`에 따른 렌더 피치 불러오기: 아직 손대지 않았다.
+- 오래된 테이크 정리
+  - C#은 오디오가 받아들여진 뒤(`onAccepted`) 정리하지만, Rust는 렌더 직후 바로 정리한다.
+- dsdict 치환 규칙(분할·다대다)과 `PostProcessWordSymbols`: 음소기 범위(P6)라서 넘겼다.
+- 모델이 있어야 하는 검증(B-04)
+  - 바꾼 노트 밖의 mel·f0가 비트 단위로 같은지
+  - 보존 구간의 오디오가 그대로인지
+  - C#과 WAV 상관계수가 0.99 이상인지
+- UI(P3)
+  - 설정 창: 자동저장 모드·간격, 테이크 잠금, Auto SP·ms, 끝 음소 연장, XPB와 모드, 가수 없을 때 사인파, 분산 steps, 분산 로컬 피치 패치
+  - 피아노롤: 보존 구간 브러시와 다시 뽑기 요청

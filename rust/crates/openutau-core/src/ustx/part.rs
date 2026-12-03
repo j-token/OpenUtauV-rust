@@ -9,6 +9,8 @@ use crate::util::TimeAxis;
 /// Stable identity of a part, surviving clone / cut-paste / reload within a session.
 pub type PartId = u64;
 
+const SINGER_NOT_LOADED: &str = "Singer is not loaded.";
+
 pub fn next_part_id() -> PartId {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -332,16 +334,6 @@ impl UVoicePart {
                 phoneme.release_time_delta = o.release_time_delta.map(f64::from);
             }
         }
-        if let Some(pair) = self.phonemes.windows(2).find(|w| w[0].raw_position > w[1].raw_position) {
-            log::warn!(
-                "Out-of-order phonemes in part {}: {} at {} comes after {} at {}.",
-                self.name,
-                pair[0].raw_phoneme,
-                pair[0].raw_position,
-                pair[1].raw_phoneme,
-                pair[1].raw_position
-            );
-        }
         for i in (0..count.saturating_sub(1)).rev() {
             let limit = self.phonemes[i + 1].position - 10;
             self.phonemes[i].position = self.phonemes[i].position.min(limit);
@@ -361,34 +353,60 @@ impl UVoicePart {
     fn validate_phoneme(&mut self, i: usize, time_axis: &TimeAxis, track: &UTrack) {
         let parent = self.phonemes[i].parent.unwrap();
         self.phonemes[i].error = self.notes[parent].error;
-        self.validate_phoneme_duration(i, time_axis);
+        self.validate_phoneme_oto(i, track);
+        let extend_ending_phonemes = crate::util::preferences::get().extend_ending_phonemes;
+        self.validate_phoneme_duration(i, time_axis, &track.exp_table, extend_ending_phonemes);
+        // Duration validation can mask a missing-singer error while it revalidates; restore it.
+        if track.singer_ref.as_ref().is_none_or(|s| !s.found() || !s.loaded()) {
+            let phoneme = &mut self.phonemes[i];
+            if phoneme.error_message.is_none() {
+                phoneme.error_message = Some(SINGER_NOT_LOADED.into());
+            }
+            phoneme.error = true;
+        }
         if self.phonemes[i].error_message.is_some() {
             self.phonemes[i].error = true;
         }
-        self.validate_phoneme_oto(i, track);
         self.validate_phoneme_overlap(i, &track.exp_table);
         self.validate_phoneme_envelope(i, &track.exp_table);
     }
 
-    fn validate_phoneme_duration(&mut self, i: usize, time_axis: &TimeAxis) {
-        if self.phonemes[i].error {
+    /// The phoneme's length. Without `ExtendEndingPhonemes` it is clipped to its note and the
+    /// next phoneme; with it, the last phoneme of a note may run past the note end by its
+    /// consonant length, up to the next phoneme.
+    fn validate_phoneme_duration(&mut self, i: usize, time_axis: &TimeAxis, table: &Arc<ExpressionTable>, extend_ending_phonemes: bool) {
+        let can_revalidate = !extend_ending_phonemes
+            && (self.phonemes[i].error_message.as_deref() == Some(SINGER_NOT_LOADED) || self.phonemes[i].duration_error);
+        if self.phonemes[i].error && !can_revalidate {
             return;
         }
         let parent = self.phonemes[i].parent.unwrap();
         let lead = self.notes[parent].extends.unwrap_or(parent);
         let position = self.phonemes[i].position;
-        let mut duration = self.notes[lead].extended_end() - position;
-        if let Some(next) = self.phonemes[i].next {
-            let next_phoneme = &self.phonemes[next];
-            let parent_note = &self.notes[parent];
-            let next_is_following_note = next_phoneme.parent.is_some()
-                && next_phoneme.parent == parent_note.next
-                && next_phoneme.parent.is_some_and(|np| parent_note.end() == self.notes[np].position);
-            if next_is_following_note {
-                duration = i32::MAX;
+        let lead_end = self.notes[lead].extended_end();
+        let next = self.phonemes[i].next.map(|n| &self.phonemes[n]);
+        let has_next_in_same_note = next.is_some_and(|next| {
+            next.parent == Some(parent) || next.parent.map(|np| self.notes.get(np).and_then(|n| n.extends).unwrap_or(np)) == Some(lead)
+        });
+        let duration = if has_next_in_same_note || !extend_ending_phonemes {
+            let duration = lead_end - position;
+            next.map_or(duration, |next| duration.min(next.position - position))
+        } else {
+            let phoneme = &self.phonemes[i];
+            let vel = phoneme.get_expression(table, &self.notes[lead], abbr::VEL).0;
+            let consonant_stretch = 2f64.powf(1.0 - vel as f64 / 100.0);
+            let tail_ms = match phoneme.oto.as_ref().filter(|oto| !phoneme.phoneme_mapped.is_empty() && oto.consonant > 0.0) {
+                Some(oto) if oto.cutoff < 0.0 => 35f64.max((oto.cutoff.abs() - oto.preutter) * consonant_stretch),
+                Some(oto) => 35f64.max((oto.consonant - oto.preutter) * consonant_stretch),
+                None => 5.0 * consonant_stretch,
+            };
+            let tail_ticks = time_axis.ms_pos_to_tick_pos(tail_ms) - time_axis.ms_pos_to_tick_pos(0.0);
+            let mut natural_end = lead_end.max(position + tail_ticks);
+            if let Some(next) = next {
+                natural_end = natural_end.min(next.position);
             }
-            duration = duration.min(next_phoneme.position - position);
-        }
+            natural_end - position
+        };
         let part_position = self.position;
         let phoneme = &mut self.phonemes[i];
         phoneme.duration = duration;
@@ -396,10 +414,10 @@ impl UVoicePart {
         phoneme.end_ms = time_axis.tick_pos_to_ms_pos(part_position as f64 + position as f64 + duration as f64);
         phoneme.error = duration <= 0;
         if phoneme.error {
-            if phoneme.error_message.is_none() {
+            if phoneme.error_message.is_none() || phoneme.error_message.as_deref() == Some(SINGER_NOT_LOADED) {
                 phoneme.error_message = Some("Phoneme duration is not positive.".into());
-                phoneme.duration_error = true;
             }
+            phoneme.duration_error = phoneme.error_message.as_deref() == Some("Phoneme duration is not positive.");
         } else if phoneme.duration_error {
             phoneme.duration_error = false;
             phoneme.error_message = None;
@@ -414,7 +432,7 @@ impl UVoicePart {
         }
         let Some(singer) = track.singer_ref.as_ref().filter(|s| s.found() && s.loaded()) else {
             phoneme.error = true;
-            phoneme.error_message.get_or_insert_with(|| "Singer is not loaded.".into());
+            phoneme.error_message.get_or_insert_with(|| SINGER_NOT_LOADED.into());
             return;
         };
         match singer.try_get_oto(&phoneme.phoneme) {
@@ -821,5 +839,64 @@ impl UPart {
             UPart::Voice(p) => UPart::Voice(p.clone_part()),
             UPart::Wave(p) => UPart::Wave(p.clone_part()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ustx::UOto;
+
+    /// Two touching notes; the second phoneme starts 40 ticks after the second note.
+    fn part_with(consonant_ms: Option<f64>) -> UVoicePart {
+        let mut notes = vec![UNote { position: 0, duration: 480, ..Default::default() }, UNote { position: 480, duration: 480, ..Default::default() }];
+        for note in &mut notes {
+            note.extended_duration = note.duration;
+        }
+        notes[0].next = Some(1);
+        notes[1].prev = Some(0);
+        let oto = consonant_ms.map(|consonant| Arc::new(UOto { consonant, preutter: 0.0, ..UOto::dummy("a") }));
+        let phonemes = vec![
+            UPhoneme { parent: Some(0), position: 0, next: Some(1), oto: oto.clone(), phoneme_mapped: "a".into(), ..Default::default() },
+            UPhoneme { parent: Some(1), position: 520, prev: Some(0), oto, phoneme_mapped: "a".into(), ..Default::default() },
+        ];
+        UVoicePart { notes, phonemes, ..Default::default() }
+    }
+
+    fn durations(part: &mut UVoicePart, extend: bool) -> (i32, i32) {
+        let table = Arc::new(ExpressionTable::default());
+        let axis = TimeAxis::default();
+        part.validate_phoneme_duration(0, &axis, &table, extend);
+        part.validate_phoneme_duration(1, &axis, &table, extend);
+        (part.phonemes[0].duration, part.phonemes[1].duration)
+    }
+
+    #[test]
+    fn without_extension_phonemes_end_at_their_note() {
+        assert_eq!(durations(&mut part_with(Some(300.0)), false), (480, 440));
+    }
+
+    #[test]
+    fn extension_runs_the_ending_phoneme_on_by_its_consonant_up_to_the_next_phoneme() {
+        // VEL 0 doubles the consonant: 600 ms are 576 ticks at 120 bpm.
+        assert_eq!(durations(&mut part_with(Some(300.0)), true), (520, 576));
+        // Without an oto the tail is 10 ms, shorter than the note.
+        assert_eq!(durations(&mut part_with(None), true), (480, 440));
+    }
+
+    #[test]
+    fn a_missing_singer_still_gets_a_clumped_duration() {
+        let mut part = part_with(None);
+        part.phonemes[0].error = true;
+        part.phonemes[0].error_message = Some(SINGER_NOT_LOADED.into());
+
+        assert_eq!(durations(&mut part, false).0, 480);
+        part.phonemes[0].position = 600;
+        part.phonemes[0].next = None;
+        durations(&mut part, false);
+        assert_eq!(part.phonemes[0].error_message.as_deref(), Some("Phoneme duration is not positive."));
+        part.phonemes[0].position = 0;
+        durations(&mut part, false);
+        assert_eq!(part.phonemes[0].error_message, None);
     }
 }

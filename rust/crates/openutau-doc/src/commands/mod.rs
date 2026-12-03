@@ -5,6 +5,7 @@ mod exp;
 mod masked_curve;
 mod note;
 mod part;
+mod preserved_range;
 mod project;
 mod track;
 
@@ -13,6 +14,7 @@ pub(crate) use exp::part_exp_table;
 pub use masked_curve::*;
 pub use note::*;
 pub use part::*;
+pub use preserved_range::*;
 pub use project::*;
 pub use track::*;
 

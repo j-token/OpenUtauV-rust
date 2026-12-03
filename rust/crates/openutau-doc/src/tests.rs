@@ -396,25 +396,69 @@ fn warnings_replace_by_key_and_clear() {
     assert!(doc.warnings().is_empty());
 }
 
-#[test]
-fn autosave_path_uses_the_project_file_name() {
-    let mut doc = DocManager::new();
-    doc.project_mut().file_path = std::env::temp_dir().join("song.ustx").to_string_lossy().into_owned();
+mod autosave {
+    use super::*;
+    use openutau_core::util::preferences::AutosaveMode;
+    use std::path::PathBuf;
 
-    let path = doc.autosave_path().unwrap();
+    fn doc_at(dir: &std::path::Path, file: &str) -> DocManager {
+        let mut doc = DocManager::new();
+        doc.backups_dir = dir.join("Backups");
+        if !file.is_empty() {
+            doc.project_mut().file_path = dir.join(file).to_string_lossy().into_owned();
+        }
+        doc
+    }
 
-    assert_eq!(path.file_name().unwrap(), "song-autosave.ustx");
-}
+    #[test]
+    fn each_mode_picks_its_file() {
+        let dir = std::env::temp_dir().join(format!("openutau-doc-autosave-modes-{}", std::process::id()));
+        let doc = doc_at(&dir, "song.ustx");
+        let path = |mode| doc.autosave_path_for(mode).unwrap();
+        assert_eq!(path(AutosaveMode::BackupFile), dir.join("song-autosave.ustx"));
+        assert_eq!(path(AutosaveMode::BackupsFolder), dir.join("Backups").join("song-autosave.ustx"));
+        assert_eq!(path(AutosaveMode::OverwriteAutosaveFile), dir.join("song-autosave.ustx"));
+        assert_eq!(path(AutosaveMode::SaveInPlace), dir.join("song.ustx"));
 
-#[test]
-fn autosave_refuses_to_overwrite_an_autosave_file() {
-    let (mut doc, part_id) = doc_with_part();
-    doc.project_mut().file_path = std::env::temp_dir().join("song-autosave.ustx").to_string_lossy().into_owned();
-    doc.start_undo_group(None, false);
-    add_note(&mut doc, part_id, note(0, 480, "a"));
-    doc.end_undo_group();
+        let recovered = doc_at(&dir, "song-Backup.ustx");
+        assert_eq!(recovered.autosave_path_for(AutosaveMode::OverwriteAutosaveFile).unwrap(), dir.join("song-Backup.ustx"));
+        assert_eq!(recovered.autosave_path_for(AutosaveMode::BackupFile).unwrap(), dir.join("song-Backup-autosave.ustx"));
 
-    assert_eq!(doc.auto_save(), "errors.failed.autosave.isautosavefile");
+        let untitled = doc_at(&dir, "");
+        for mode in [AutosaveMode::BackupFile, AutosaveMode::SaveInPlace] {
+            assert_eq!(untitled.autosave_path_for(mode).unwrap(), dir.join("Backups").join("Untitled-autosave.ustx"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mode_names_parse_like_enum_try_parse() {
+        assert_eq!(AutosaveMode::parse("SaveInPlace"), AutosaveMode::SaveInPlace);
+        assert_eq!(AutosaveMode::parse("4"), AutosaveMode::Off);
+        assert_eq!(AutosaveMode::parse("bogus"), AutosaveMode::BackupFile);
+    }
+
+    #[test]
+    fn save_in_place_marks_the_project_saved_and_off_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("openutau-doc-autosave-inplace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut doc = doc_at(&dir, "song.ustx");
+        let part = UVoicePart { track_no: 0, position: 0, duration: 1920, ..Default::default() };
+        let part_id = part.id;
+        doc.project_mut().parts.push(UPart::Voice(part));
+        doc.project_mut().saved = false;
+        doc.start_undo_group(None, false);
+        add_note(&mut doc, part_id, note(0, 480, "a"));
+        doc.end_undo_group();
+
+        doc.auto_save_with(AutosaveMode::Off);
+        assert!(!dir.join("song.ustx").exists());
+
+        doc.auto_save_with(AutosaveMode::SaveInPlace);
+        assert!(PathBuf::from(&doc.project().file_path).exists());
+        assert!(doc.project().saved);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 mod phonemizer_runner {

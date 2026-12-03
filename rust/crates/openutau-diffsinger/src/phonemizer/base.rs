@@ -14,6 +14,7 @@ use openutau_core::util::preferences;
 use openutau_ml::onnx::OnnxRunnerChoice;
 use openutau_phonemizers::base::machine_learning::PartResults;
 use openutau_phonemizers::base::{attr_at, chinese, korean};
+use openutau_phonemizers::diffsinger_rules::{french_millefeuille, russian_hhskt, spanish_plus, thai};
 use openutau_phonemizers::g2p::{self, G2p, G2pDictionary, G2pDictionaryData, G2pFallbacks, G2pRef, G2pRemapper};
 use openutau_phonemizers::pinyin::JYUTPING;
 use openutau_phonemizers::util::{split_whitespace_keep_empty, to_lower_invariant};
@@ -50,6 +51,10 @@ pub(super) enum Behaviour {
     EnglishPlus,
     /// `DiffSingerKoreanPhonemizer.SetUp`.
     Korean,
+    /// `DiffSingerSpanishPlusPhonemizer.Process`.
+    SpanishPlus,
+    /// `DiffSingerFrenchMillfeuillePhonemizer.PostProcessWordSymbols`.
+    FrenchMillefeuille,
 }
 
 /// What a C# subclass overrides, and its `[Phonemizer]` attribute.
@@ -172,22 +177,25 @@ pub(super) static LANGUAGES: &[Language] = &[
         &["a", "e", "i", "o", "u", "y", "ae", "oe"],
         &["ng", "sh", "m", "n", "p", "t", "d", "k", "s", "h", "v", "l", "j", "r", "f", "b", "g", "z", "q"],
     ),
-    with_g2p(
-        language(
-            "DiffSingerFrenchMillfeuillePhonemizer",
-            "DiffSinger French Millefeuille Phonemizer",
-            "DIFFS FR MILLE",
-            "",
-            "FR",
-            "dsdict-fr-millefeuille.yaml",
-            "fr",
+    with_behaviour(
+        with_g2p(
+            language(
+                "DiffSingerFrenchMillfeuillePhonemizer",
+                "DiffSinger French Millefeuille Phonemizer",
+                "DIFFS FR MILLE",
+                "",
+                "FR",
+                "dsdict-fr-millefeuille.yaml",
+                "fr",
+            ),
+            g2p::french_millefeuille_g2p,
+            &["ah", "eh", "ae", "ee", "oe", "ih", "oh", "oo", "ou", "uh", "en", "in", "on"],
+            &[
+                "y", "w", "f", "k", "p", "s", "sh", "t", "h", "b", "d", "g", "l", "m", "n", "r", "v", "z", "j", "ng", "q",
+                "uy", "vf", "cl",
+            ],
         ),
-        g2p::french_millefeuille_g2p,
-        &["ah", "eh", "ae", "ee", "oe", "ih", "oh", "oo", "ou", "uh", "en", "in", "on"],
-        &[
-            "y", "w", "f", "k", "p", "s", "sh", "t", "h", "b", "d", "g", "l", "m", "n", "r", "v", "z", "j", "ng", "q", "uy",
-            "vf", "cl",
-        ],
+        Behaviour::FrenchMillefeuille,
     ),
     with_g2p(
         language(
@@ -299,6 +307,20 @@ pub(super) static LANGUAGES: &[Language] = &[
         ],
     ),
     with_g2p(
+        language(
+            russian_hhskt::CLASS_NAME,
+            "DiffSinger Russian m & hhskt Phonemizer",
+            "DIFFS RU HHSKT",
+            "",
+            "RU",
+            russian_hhskt::DICTIONARY,
+            russian_hhskt::LANG_CODE,
+        ),
+        g2p::russian_hhskt_g2p,
+        russian_hhskt::VOWELS,
+        russian_hhskt::CONSONANTS,
+    ),
+    with_g2p(
         language("DiffSingerSpanishPhonemizer", "DiffSinger Spanish Phonemizer", "DIFFS ES", "", "ES", "dsdict-es.yaml", "es"),
         g2p::spanish_g2p,
         &["a", "e", "i", "o", "u"],
@@ -306,6 +328,29 @@ pub(super) static LANGUAGES: &[Language] = &[
             "b", "B", "ch", "d", "D", "f", "g", "G", "gn", "I", "k", "l", "ll", "m", "n", "p", "r", "rr", "s", "t", "U", "w",
             "x", "y", "Y", "z",
         ],
+    ),
+    with_behaviour(
+        with_g2p(
+            language(
+                "DiffSingerSpanishPlusPhonemizer",
+                "DiffSinger Spanish+ Phonemizer",
+                "DIFFS ES+",
+                "",
+                "ES",
+                spanish_plus::DICTIONARY,
+                spanish_plus::LANG_CODE,
+            ),
+            g2p::spanish_g2p,
+            spanish_plus::VOWELS,
+            spanish_plus::CONSONANTS,
+        ),
+        Behaviour::SpanishPlus,
+    ),
+    with_g2p(
+        language("DiffSingerThaiPhonemizer", "DiffSinger Thai Phonemizer", "DIFFS TH", "", "TH", thai::DICTIONARY, thai::LANG_CODE),
+        g2p::thai_g2p,
+        thai::VOWELS,
+        thai::CONSONANTS,
     ),
     with_g2p(
         language("DiffSingerUkrainianPhonemizer", "DiffSinger Ukrainian Phonemizer", "DIFFS UK", "", "UK", "dsdict-uk.yaml", "uk"),
@@ -320,8 +365,16 @@ pub(super) static LANGUAGES: &[Language] = &[
 
 const DEFAULT_PAUSE: &str = "SP";
 
-/// Padding before the first note of a phrase for its leading consonants.
-const PADDING_MS: f32 = 500.0;
+/// Padding before the first note of a phrase for its leading consonants. With Auto SP the
+/// leading pause is a short invisible SP, so leading consonants are not stretched over a long
+/// silence.
+pub fn phrase_padding_ms(auto_sp: bool, auto_sp_ms: i32) -> f32 {
+    if auto_sp {
+        auto_sp_ms.clamp(10, 200) as f32
+    } else {
+        500.0
+    }
+}
 
 /// The `dsdur` folder of a voicebank, loaded by `SetSinger`.
 struct DurationModel {
@@ -493,7 +546,10 @@ impl DurationModel {
         results: &mut PartResults,
     ) -> anyhow::Result<()> {
         let frame_ms = self.config.frame_ms();
-        let use_cache = preferences::get().diff_singer_tensor_cache;
+        let (use_cache, padding_ms) = {
+            let prefs = preferences::get();
+            (prefs.diff_singer_tensor_cache, phrase_padding_ms(prefs.diff_singer_auto_sp, prefs.diff_singer_auto_sp_ms))
+        };
         let subbanks = self.singer.subbanks();
         let first_note = &phrase[0][0];
         let last_note = phrase.last().and_then(|word| word.last()).expect("phrases are not empty");
@@ -509,6 +565,9 @@ impl DurationModel {
             let (raw_symbols, mut rejected) = self.symbols(&word[0], language.code);
             let (mut symbols, unsupported): (Vec<String>, Vec<String>) =
                 raw_symbols.into_iter().partition(|s| self.phoneme_tokens.contains_key(s));
+            if language.behaviour == Behaviour::FrenchMillefeuille {
+                symbols = french_millefeuille::post_process_word_symbols(phrase, word_index, symbols);
+            }
             rejected.extend(unsupported);
             if !rejected.is_empty() {
                 results.unrecognized_lyrics.insert(word[0].position, rejected.join(" "));
@@ -531,7 +590,7 @@ impl DurationModel {
             note_ph_index.push(note_ph_index.last().unwrap() + phoneme_count);
         }
         phrase_phonemes.push(NotePhonemes { position: last_note.end(), tone: last_note.tone, phonemes: Vec::new() });
-        phrase_phonemes[0].position = ctx.ms_to_tick(ctx.tick_to_ms(phrase_phonemes[1].position) - PADDING_MS as f64);
+        phrase_phonemes[0].position = ctx.ms_to_tick(ctx.tick_to_ms(phrase_phonemes[1].position) - padding_ms as f64);
 
         let phones: Vec<&DsPhoneme> = phrase_phonemes.iter().flat_map(|n| &n.phonemes).collect();
         let tokens = phones.iter().map(|p| self.tokenize(&p.symbol)).collect::<anyhow::Result<Vec<i64>>>()?;
@@ -915,7 +974,10 @@ impl Phonemizer for DiffSingerPhonemizer {
     ) -> anyhow::Result<PhonemizerResult> {
         match self.language.behaviour {
             Behaviour::EnglishPlus => self.process_english_plus(notes, prev_neighbour),
-            Behaviour::Standard | Behaviour::Korean => self.driver.result(notes),
+            Behaviour::SpanishPlus => {
+                spanish_plus::process(notes, prev_neighbour, &self.driver.results, |p| self.has_phoneme(p))
+            }
+            Behaviour::Standard | Behaviour::Korean | Behaviour::FrenchMillefeuille => self.driver.result(notes),
         }
     }
 
@@ -927,6 +989,14 @@ impl Phonemizer for DiffSingerPhonemizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_sp_shortens_the_leading_pause_within_limits() {
+        assert_eq!(phrase_padding_ms(false, 50), 500.0);
+        assert_eq!(phrase_padding_ms(true, 50), 50.0);
+        assert_eq!(phrase_padding_ms(true, 1), 10.0);
+        assert_eq!(phrase_padding_ms(true, 1000), 200.0);
+    }
 
     fn dictionary(symbols: &[(&str, &str)]) -> G2pDictionary {
         let mut builder = G2pDictionary::builder();

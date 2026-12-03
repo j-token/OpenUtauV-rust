@@ -328,6 +328,82 @@ fn sine_fallback_keeps_slurred_extensions_in_the_phrase_but_not_plain_ones() {
     assert_eq!(phrases.iter().map(|p| (p.position, p.end)).collect::<Vec<_>>(), vec![(0, 720), (720, 960)]);
 }
 
+/// A tiny stand-in for the g2p-ja-mono query, the same for every test of this crate.
+fn register_stub_vowels() {
+    crate::sine_vowels::register_phoneme_query(Arc::new(|lyric: &str| match lyric {
+        "a" | "i" | "u" | "e" | "o" => Some(vec![lyric.to_string()]),
+        "ka" => Some(vec!["k".into(), "a".into()]),
+        _ => None,
+    }));
+}
+
+fn phonemes_of(phrases: &[Arc<RenderPhrase>]) -> Vec<Vec<String>> {
+    phrases.iter().map(|p| p.phones.iter().map(|ph| ph.phoneme.clone()).collect()).collect()
+}
+
+#[test]
+fn sine_fallback_merges_adjacent_bare_vowels_into_one_phrase() {
+    register_stub_vowels();
+    let (project, _) = build_fixture(None);
+    let part = sine_part(&project, &[("a", 0, 480, false), ("i", 480, 240, false)]);
+
+    let phrases = build(&project, &part, SineRenderer::instance());
+
+    assert_eq!(phrases.len(), 1);
+    assert_eq!(phrases[0].duration, 720);
+    assert_eq!(phonemes_of(&phrases), vec![vec!["a", "i"]]);
+}
+
+#[test]
+fn sine_fallback_does_not_merge_a_consonant_onset_or_across_a_gap() {
+    register_stub_vowels();
+    let (project, _) = build_fixture(None);
+    let onset = sine_part(&project, &[("a", 0, 480, false), ("ka", 480, 240, false)]);
+    let gap = sine_part(&project, &[("a", 0, 480, false), ("i", 960, 240, false)]);
+
+    assert_eq!(phonemes_of(&build(&project, &onset, SineRenderer::instance())), vec![vec!["a"], vec!["a"]]);
+    assert_eq!(build(&project, &gap, SineRenderer::instance()).len(), 2);
+}
+
+#[test]
+fn sine_fallback_does_not_merge_mostly_non_japanese_lyrics() {
+    register_stub_vowels();
+    let (project, _) = build_fixture(None);
+    let part = sine_part(
+        &project,
+        &[("a", 0, 240, false), ("hello", 240, 240, false), ("hello", 480, 240, false), ("hello", 720, 240, false), ("hello", 960, 240, false)],
+    );
+
+    let phrases = build(&project, &part, SineRenderer::instance());
+
+    assert_eq!(phonemes_of(&phrases), vec![vec!["a"], vec!["sine"], vec!["sine"], vec!["sine"], vec!["sine"]]);
+}
+
+#[test]
+fn sine_phrase_notes_are_only_its_own_notes() {
+    register_stub_vowels();
+    let (project, _) = build_fixture(None);
+    let part = sine_part(&project, &[("zzz", 0, 480, false), ("ka", 480, 480, false)]);
+
+    let phrases = build(&project, &part, SineRenderer::instance());
+
+    assert_eq!(phrases.len(), 2);
+    assert_eq!(phrases[1].notes.len(), 1);
+    assert_eq!(phonemes_of(&phrases), vec![vec!["sine"], vec!["a"]]);
+}
+
+#[test]
+fn preserved_ranges_reach_the_phrase_in_absolute_ticks() {
+    let (project, _) = build_fixture(None);
+    let mut part = spaced_part(&project, 2, 0);
+    part.position = 1920;
+    part.preserved_ranges = Some(vec![openutau_core::ustx::UTickRange::new(0, 120), openutau_core::ustx::UTickRange::new(300, 300)]);
+
+    let phrases = build(&project, &part, padded_renderer(0.0));
+
+    assert_eq!(*phrases[0].preserved_ranges, vec![(1920, 2040)]);
+}
+
 #[test]
 fn sine_tone_reaches_full_amplitude_and_fades_out() {
     let (project, _) = build_fixture(None);
