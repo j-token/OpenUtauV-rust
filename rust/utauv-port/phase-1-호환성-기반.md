@@ -155,12 +155,14 @@ stateDiagram-v2
 
 ## 구현 순서
 
-1. `SerializablePreferences`에 필드를 추가하고 `extra` 맵을 붙인다. 이 단계에서는 필드를 읽고 쓰기만 하고 기능은 각 단계에서 붙인다.
-2. 저장을 임시 파일 교체 방식으로 바꾼다.
-3. `PathManager`를 위 표대로 고친다. `prefs_file_path()`와 `note_presets_file_path()`를 prefs 폴더 기준으로 바꾼다.
-4. `note-defaults.json` 읽기·쓰기와 레거시 `notepresets.json` 읽기를 맞춘다. 데이터 폴더가 아직 없는 첫 실행에서 지금은 "Failed to save note presets"(os error 3)가 로그에 남는다(P0 실행 확인 중 발견). 저장 전에 폴더를 만든다.
-5. 레거시 데이터 옮기기와 그 대화상자를 만든다.
-6. 캐시 다중 경로, 추가 리샘플러 경로, 가수 테마 폴더를 더한다.
+1. `SerializablePreferences`에 필드를 추가하고 `extra` 맵을 붙인다. **완료.** 실제로 더한 필드는 45개다(표와 C# 대조). `DefaultSnapCurve`는 UtauV처럼 없앴고, 곡선 선택 시작점은 스냅이 켜져 있으면 늘 스냅한다(UtauV `CurveSelectionState.Begin`). 원본에만 있는 `UiScale`은 남긴다(B-01). 모르는 키는 저장 때 JSON 끝에 붙는다.
+2. 저장을 임시 파일 교체 방식으로 바꾼다. **완료.**
+3. `PathManager`를 위 표대로 고친다. **완료.** 표와 다른 점: 포터블이 자기 prefs.json 없이 처음 실행되고 `문서\UtauV\prefs.json`이 있으면 설치판 폴더를 그대로 쓴다(사용자 요청으로 OpenUtau-rust에 넣은 규칙을 UtauV 폴더로 옮김).
+4. `note-defaults.json` 읽기·쓰기와 레거시 `notepresets.json` 읽기를 맞춘다. **완료.** 저장 전에 폴더를 만든다.
+5. 레거시 데이터 옮기기. **완료(대화상자 제외).** UtauV는 묻지 않고 자동으로 옮기므로 그대로 따랐다. prefs.json을 옮길 수 있어서 설정을 읽기 전, 창을 띄우기 전에 실행하고 진행은 로그에만 남긴다. 진행률 대화상자(`migration.*` 문자열)는 Rust 설치판·포터블이 `bin` 구조를 쓰지 않아 실행될 일이 드물어 뒤로 미룬다.
+6. 캐시 다중 경로, 추가 리샘플러 경로, 가수 테마 폴더를 더한다. **완료.** 가수 테마 폴더는 경로만 있고 쓰는 곳은 P3이다.
+
+UtauV 기본 테마 `Graphite`(와 `OpenUtau/Colors/`의 다른 UtauV 테마들)는 Rust판에 아직 없어서, 새 설치에서는 사용자 테마 기본 색으로 보인다. P3에서 옮긴다.
 
 ## 최소 검증
 
