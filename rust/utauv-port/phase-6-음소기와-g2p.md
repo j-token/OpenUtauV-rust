@@ -94,14 +94,16 @@ Refined음소기.처리(노트들, 가수):
   - `refined`: `dsRefPhoneme`, `phPerNote`, 사전 `replacements`의 single/merge/split/many-to-many, 언어 접두사, `ApplyPhonemeReplacements`, `EditTimedPhonemes`의 길이 계산.
   - `brapa`: `EditPhonemesForWord`(s9·r9·cl 연음), `ApplyDurationBasedReplacements`(짧은 a·i·u 약화).
 
+### 끝난 것 (openutau-diffsinger 등록)
+
+- `phonemizer/base.rs` `LANGUAGES`: Thai(`DIFFS TH`), RussianHhskt(`DIFFS RU HHSKT`), Spanish+(`DIFFS ES+`, `Behaviour::SpanishPlus`로 `spanish_plus::process` 호출)를 추가했다. Millefeuille은 `Behaviour::FrenchMillefeuille`로 C#처럼 토큰 필터 직후 `post_process_word_symbols`를 부른다.
+- `phonemizer/refined.rs`: `DiffSingerRefinedPhonemizer.cs`의 모델 파이프라인과 유일한 하위 클래스 Brapa(`DiffSingerRefTestPhonemizer`, `DIFFS BRAPA`, `PT`, `HAI-D`)를 옮겨 등록했다. C#과 같게 `dsdur/dsconfig.yaml`이 있을 때만 `dsdur`를 루트로 쓰고, 첫 사전만 읽으며 깨진 사전은 로그만 남긴다. 설정·언어 ID·음소 목록·모델 로드 실패도 로그만 남기고 음소기는 모델 없이 남는다(`phonemes` 키가 없으면 C#처럼 오류). 언어 접두사는 `use_lang_id`일 때만 붙이고, 앞 패딩은 Auto SP와 무관하게 500ms, `word_dur`는 `framesBetweenTickPos`처럼 위치별로 버린 뒤 뺀다. 결과는 단어별 `EditPhonemesForWord`(다음 단어의 편집 전 음소 참조), 시간 결과의 `EditTimedPhonemes` 두 단계로 편집하고, 찾지 못한 단어는 결과에 넣지 않는다. `lang_code`에 `pt`를 추가했다.
+- 테스트: 등록 목록, 속성, `lang_code`, Spanish+ 결과 재작성, 루트 경로 선택, `framesBetweenTickPos` 버림, 깨진 사전, 언어 접두사, 단어 분할 오류 메시지. 모델 실행 경로는 시험용 보이스뱅크가 없어 검증하지 못했다.
+
 ### 남은 것
 
-- **등록(openutau-diffsinger, P5 담당 파일):** 이번 작업 범위 밖이라 연결하지 못했다. 필요한 수정:
-  - `phonemizer/base.rs` `LANGUAGES`에 Thai(`"DiffSinger Thai Phonemizer"`, `"DIFFS TH"`, 언어 `TH`)와 RussianHhskt(`"DiffSinger Russian m & hhskt Phonemizer"`, `"DIFFS RU HHSKT"`, 언어 `RU`)를 `with_g2p(..., g2p::thai_g2p | g2p::russian_hhskt_g2p, VOWELS, CONSONANTS)`로 추가.
-  - Spanish+(`DiffSingerSpanishPlusPhonemizer`, `"DiffSinger Spanish+ Phonemizer"`, `"DIFFS ES+"`, `ES`): `spanish_g2p` 항목에 `Behaviour::SpanishPlus`를 두고 `process`에서 `spanish_plus::process(notes, prev_neighbour, &self.driver.results, |p| self.has_phoneme(p))`.
-  - Millefeuille: `process_part`에서 토큰 필터 직후 `symbols = french_millefeuille::post_process_word_symbols(phrase, word_index, symbols)`.
-  - Brapa(`DiffSingerRefTestPhonemizer`, `"DiffSinger BRAPA Phonemizer"`, `"DIFFS BRAPA"`, `PT`, 작성자 `HAI-D`): `DiffSingerRefinedPhonemizer.cs`의 모델 파이프라인(루트 경로 선택, 사전 로드, `framesBetweenTickPos`, 두 단계 결과 편집)을 `refined.rs`로 옮기고 위 규칙을 연결. `lang_code`에도 `pt`를 추가.
-- **Plugin.Builtin:** UtauV가 직접 만든 `KoreanCPlusVPhonemizer.cs`(1167줄, 새 음소기)와 `SyllableBasedPhonemizer.cs`의 보이스 컬러별 `ValidateAlias`/`HasOto` 폴백(#2014, `fix c+v`)은 옮기지 않았다. SBP 차이에는 원본이 더 새로운 부분(YAML 감시, 재색인)이 섞여 있어 줄 단위로 가려야 한다.
+- **Plugin.Builtin:** UtauV가 직접 만든 `KoreanCPlusVPhonemizer.cs`(1167줄, `Korean C+V Phonemizer`, `KO C+V`, `SODAsoo`)는 아직 옮기지 않았다. 자체 음운 규칙, 싱어 폴더에 `kr-CpV-dict.yaml`을 만들고 수정 시각으로 다시 읽는 발음 사전, 이중모음 폴백이 있어 별도 작업 규모다. `korean_*.rs` 패턴(BaseKoreanPhonemizer 포트)을 따라 옮기면 된다. `SyllableBasedPhonemizer.cs`의 보이스 컬러별 `ValidateAlias`/`HasOto` 폴백(#2014, `fix c+v`)도 옮기지 않았다. SBP 차이에는 원본이 더 새로운 부분(YAML 감시, 재색인)이 섞여 있어 줄 단위로 가려야 한다.
+- Refined C#은 `phonemeSymbols`와 치환 사전을 싱어가 바뀌어도 비우지 않는다(이전 싱어 값이 남음). Rust는 싱어마다 새로 만든다.
 - **원본이 더 새로운 차이(B-01 결정 필요):** ArpasingPlus, EnXSampa, SpanishVCCV, njokis 템플릿, Vietnamese, `DiffSingerG2pPhonemizer`의 접두사 선택, Japanese `ん`→`N`은 UtauV가 고친 것이 아니라 UtauV에 없는 원본 수정이다. Rust는 원본 쪽을 유지했다.
 - French CVVC/VCCV, Italian 차이는 공백뿐이고, EnunuOnnx HTS는 Rust에 Enunu가 없어 해당 없음.
 - C#에서 뽑은 기대값 20개 이상 비교는 C# 실행 환경이 없어 하지 못했다. 테스트 기대값은 C# 코드와 팩 사전에서 직접 읽은 값이다.

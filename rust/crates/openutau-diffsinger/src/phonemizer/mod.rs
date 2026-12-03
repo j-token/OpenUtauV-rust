@@ -2,6 +2,7 @@
 
 mod base;
 mod language_g2p;
+mod refined;
 mod rhythmizer;
 
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use openutau_phonemizers::base::machine_learning::PartResults;
 
 pub use base::DiffSingerPhonemizer;
 pub use language_g2p::{romanize_kana, FinnishG2p, RuleBasedFilipinoG2p};
+pub use refined::DiffSingerRefinedPhonemizer;
 pub use rhythmizer::DiffSingerRhythmizerPhonemizer;
 
 /// `MachineLearningPhonemizer`'s state between `SetUp` and `Process`. The port in
@@ -117,7 +119,12 @@ fn is_same_singer(a: &Option<SingerRef>, b: &Option<SingerRef>) -> bool {
 /// piano roll's `DiffSingerLangCodeHide`; None for others and for those without a code.
 pub fn lang_code(class_name: &str) -> Option<&'static str> {
     let class_name = class_name.strip_prefix("OpenUtau.Core.DiffSinger.").unwrap_or(class_name);
-    base::LANGUAGES.iter().find(|language| language.class_name == class_name).map(|language| language.code).filter(|code| !code.is_empty())
+    base::LANGUAGES
+        .iter()
+        .find(|language| language.class_name == class_name)
+        .map(|language| language.code)
+        .or_else(|| (refined::BRAPA.class_name == class_name).then_some(refined::BRAPA.code))
+        .filter(|code| !code.is_empty())
 }
 
 /// The factories of every DiffSinger phonemizer, with the C# type names as ids.
@@ -135,6 +142,15 @@ pub fn factories() -> Vec<PhonemizerFactory> {
             )
         })
         .collect();
+    let brapa = &refined::BRAPA;
+    factories.push(PhonemizerFactory::new(
+        &format!("OpenUtau.Core.DiffSinger.{}", brapa.class_name),
+        brapa.name,
+        brapa.tag,
+        brapa.author,
+        brapa.language,
+        move || Box::new(DiffSingerRefinedPhonemizer::new(brapa)),
+    ));
     factories.push(PhonemizerFactory::new(
         "OpenUtau.Core.DiffSinger.DiffSingerRhythmizerPhonemizer",
         "DiffSinger Rhythmizer Phonemizer",
@@ -172,6 +188,10 @@ mod tests {
     fn the_language_code_comes_from_the_phonemizer_type_and_is_none_without_one() {
         assert_eq!(lang_code("OpenUtau.Core.DiffSinger.DiffSingerARPAPlusEnglishPhonemizer"), Some("en"));
         assert_eq!(lang_code("OpenUtau.Core.DiffSinger.DiffSingerPhonemizer"), None);
+        assert_eq!(lang_code("OpenUtau.Core.DiffSinger.DiffSingerRefTestPhonemizer"), Some("pt"));
+        assert_eq!(lang_code("DiffSingerThaiPhonemizer"), Some("th"));
+        assert_eq!(lang_code("DiffSingerRussianHhsktPhonemizer"), Some("ru"));
+        assert_eq!(lang_code("DiffSingerSpanishPlusPhonemizer"), Some("es"));
         assert_eq!(lang_code("OpenUtau.Plugin.Builtin.JapaneseVCVPhonemizer"), None);
     }
 
@@ -232,8 +252,12 @@ mod tests {
                 "OpenUtau.Core.DiffSinger.DiffSingerPortuguesePhonemizer",
                 "OpenUtau.Core.DiffSinger.DiffSingerRuleBasedFilipinoPhonemizer",
                 "OpenUtau.Core.DiffSinger.DiffSingerRussianPhonemizer",
+                "OpenUtau.Core.DiffSinger.DiffSingerRussianHhsktPhonemizer",
                 "OpenUtau.Core.DiffSinger.DiffSingerSpanishPhonemizer",
+                "OpenUtau.Core.DiffSinger.DiffSingerSpanishPlusPhonemizer",
+                "OpenUtau.Core.DiffSinger.DiffSingerThaiPhonemizer",
                 "OpenUtau.Core.DiffSinger.DiffSingerUkrainianPhonemizer",
+                "OpenUtau.Core.DiffSinger.DiffSingerRefTestPhonemizer",
                 "OpenUtau.Core.DiffSinger.DiffSingerRhythmizerPhonemizer",
             ]
         );
@@ -252,6 +276,11 @@ mod tests {
         assert_eq!(
             (korean.name.as_str(), korean.tag.as_str(), korean.author.as_str(), korean.language.as_str()),
             ("DiffSinger Korean Phonemizer", "DIFFS KO", "EX3", "KO")
+        );
+        let brapa = all.iter().find(|f| f.id.ends_with(".DiffSingerRefTestPhonemizer")).unwrap();
+        assert_eq!(
+            (brapa.name.as_str(), brapa.tag.as_str(), brapa.author.as_str(), brapa.language.as_str()),
+            ("DiffSinger BRAPA Phonemizer", "DIFFS BRAPA", "HAI-D", "PT")
         );
     }
 }

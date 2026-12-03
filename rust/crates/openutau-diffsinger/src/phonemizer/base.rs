@@ -523,19 +523,6 @@ impl DurationModel {
         })
     }
 
-    fn run_cached(model: &OnnxModel, hash: u64, inputs: &[NamedTensor], use_cache: bool) -> anyhow::Result<Vec<NamedTensor>> {
-        model.verify_input_names(inputs)?;
-        let cache = use_cache.then(|| DiffSingerCache::new(hash, inputs));
-        if let Some(outputs) = cache.as_ref().map(DiffSingerCache::load).transpose()?.flatten() {
-            return Ok(outputs);
-        }
-        let outputs = model.run(inputs)?;
-        if let Some(cache) = &cache {
-            cache.save(&outputs)?;
-        }
-        Ok(outputs)
-    }
-
     /// `ProcessPart`: encodes the phrase, predicts the phoneme durations and fits them between the
     /// note positions.
     fn process_part(
@@ -609,7 +596,7 @@ impl DurationModel {
                 .collect();
             linguistic_inputs.push(NamedTensor::int64_row("languages", language_ids));
         }
-        let linguistic_outputs = Self::run_cached(&self.linguistic_model, self.linguistic_hash, &linguistic_inputs, use_cache)?;
+        let linguistic_outputs = run_cached(&self.linguistic_model, self.linguistic_hash, &linguistic_inputs, use_cache)?;
         let encoder_out = tensor::find(&linguistic_outputs, "encoder_out")?.clone();
         let x_masks = tensor::find(&linguistic_outputs, "x_masks")?.clone();
 
@@ -630,7 +617,7 @@ impl DurationModel {
             let speakers: Vec<String> = phones.iter().map(|p| p.speaker.clone()).collect();
             duration_inputs.push(self.speaker_embed_manager().phrase_speaker_embed_by_phone("spk_embed", &speakers)?);
         }
-        let duration_outputs = Self::run_cached(&self.duration_model, self.duration_hash, &duration_inputs, use_cache)?;
+        let duration_outputs = run_cached(&self.duration_model, self.duration_hash, &duration_inputs, use_cache)?;
         let duration_frames: Vec<f64> = duration_outputs
             .first()
             .ok_or_else(|| anyhow!("The duration model returned no output."))?
@@ -678,7 +665,25 @@ impl DurationModel {
     }
 }
 
-fn load_model(root_path: &Path, file: Option<&str>) -> anyhow::Result<(u64, OnnxModel)> {
+pub(super) fn run_cached(
+    model: &OnnxModel,
+    hash: u64,
+    inputs: &[NamedTensor],
+    use_cache: bool,
+) -> anyhow::Result<Vec<NamedTensor>> {
+    model.verify_input_names(inputs)?;
+    let cache = use_cache.then(|| DiffSingerCache::new(hash, inputs));
+    if let Some(outputs) = cache.as_ref().map(DiffSingerCache::load).transpose()?.flatten() {
+        return Ok(outputs);
+    }
+    let outputs = model.run(inputs)?;
+    if let Some(cache) = &cache {
+        cache.save(&outputs)?;
+    }
+    Ok(outputs)
+}
+
+pub(super) fn load_model(root_path: &Path, file: Option<&str>) -> anyhow::Result<(u64, OnnxModel)> {
     let path = root_path.join(file.unwrap_or_default());
     let load = || -> anyhow::Result<(u64, OnnxModel)> {
         let bytes = std::fs::read(&path)?;
@@ -1117,6 +1122,41 @@ mod tests {
             dir.path().join("dsdict.yaml").display()
         );
         assert_eq!(error.to_string(), expected);
+    }
+
+    fn phonemize(class_name: &str, lyric: &str, results: &[(&str, i32)]) -> anyhow::Result<Vec<(String, i32)>> {
+        let language = LANGUAGES.iter().find(|l| l.class_name == class_name).unwrap();
+        let mut phonemizer = DiffSingerPhonemizer::new(language);
+        phonemizer.driver.results.phonemes.insert(0, results.iter().map(|(s, t)| (s.to_string(), *t)).collect());
+        let result = phonemizer.process(&[note(lyric, 0)], None, None, None, None, &[], &PhonemizerContext::default())?;
+        Ok(result.phonemes.into_iter().map(|p| (p.phoneme, p.position)).collect())
+    }
+
+    #[test]
+    fn spanish_plus_rewrites_the_part_results_and_spanish_passes_them_through() {
+        let results = [("es/d", -80), ("es/a", 0)];
+
+        assert_eq!(phonemize("DiffSingerSpanishPlusPhonemizer", "'a", &results).unwrap(), [("es/a".to_string(), 0)]);
+        assert_eq!(phonemize("DiffSingerSpanishPlusPhonemizer", "-", &[]).unwrap(), [("SP".to_string(), 0)]);
+        assert_eq!(
+            phonemize("DiffSingerSpanishPhonemizer", "'a", &results).unwrap(),
+            [("es/d".to_string(), -80), ("es/a".to_string(), 0)]
+        );
+        assert!(phonemize("DiffSingerSpanishPhonemizer", "-", &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn utauv_languages_use_their_rules_dictionaries_and_g2p() {
+        let find = |class_name: &str| LANGUAGES.iter().find(|l| l.class_name == class_name).unwrap();
+        let thai = find("DiffSingerThaiPhonemizer");
+        let hhskt = find("DiffSingerRussianHhsktPhonemizer");
+        let millefeuille = find("DiffSingerFrenchMillfeuillePhonemizer");
+
+        assert_eq!((thai.tag, thai.language, thai.dictionary, thai.code), ("DIFFS TH", "TH", "dsdict-th.yaml", "th"));
+        assert_eq!((hhskt.tag, hhskt.language, hhskt.dictionary, hhskt.code), ("DIFFS RU HHSKT", "RU", "dsdict-ru-hhskt.yaml", "ru"));
+        assert!(thai.base_g2p.as_ref().is_some_and(|g2p| g2p.vowels == thai::VOWELS && g2p.consonants == thai::CONSONANTS));
+        assert!(millefeuille.behaviour == Behaviour::FrenchMillefeuille);
+        assert!(find("DiffSingerSpanishPlusPhonemizer").behaviour == Behaviour::SpanishPlus);
     }
 
     #[test]
