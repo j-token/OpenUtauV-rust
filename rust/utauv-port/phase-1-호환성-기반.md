@@ -2,7 +2,7 @@
 
 ## 목표
 
-UtauV를 쓰던 사용자가 Rust판을 처음 실행하면 UtauV의 설정, 가수, 리샘플러, 템플릿이 그대로 보인다. Rust판이 설정을 저장해도 UtauV 전용 설정 항목이 사라지지 않는다.
+UtauV를 쓰던 사용자가 Rust판을 처음 실행하면 UtauV의 설정, 가수, 리샘플러, 템플릿이 그대로 보인다. Rust판은 UtauV의 설정 파일에 쓰지 않는다: 처음 실행할 때 `prefs.json`·`note-defaults.json`을 같은 폴더의 `prefs-rust.json`·`note-defaults-rust.json`으로 복사하고 이후에는 복사본만 읽고 쓴다(사용자 결정, 2026-12-03). 가수 등 데이터 폴더는 함께 쓴다.
 
 ## 의존
 
@@ -180,4 +180,4 @@ UtauV 기본 테마 `Graphite`(와 `OpenUtau/Colors/`의 다른 UtauV 테마들)
 
 ## 종료 조건
 
-위 최소 검증이 모두 통과하고, UtauV가 쓴 prefs.json을 Rust판이 저장한 뒤에도 UtauV가 같은 설정으로 열린다.
+위 최소 검증이 모두 통과하고, Rust판이 설정을 저장한 뒤에도 UtauV의 prefs.json이 바뀌지 않는다.
