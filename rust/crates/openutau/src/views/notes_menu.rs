@@ -40,6 +40,10 @@ pub enum MenuAction {
     RegenerateDiffSinger,
     /// `RerollPreservingLocks`.
     RerollTakeLock,
+    /// The `HarmGenDialog`, then `HarmGenEdit`.
+    HarmGen,
+    /// `AutoPitchEdit`, run in the background.
+    AutoPitch,
     Undo,
     Redo,
     Cut,
@@ -228,6 +232,8 @@ pub enum BatchKind {
     ResetAliases,
     BakePointsToPitd,
     SimplifyPitchPoints,
+    AutoPitchLegacy,
+    AutoPitchUnload,
 }
 
 impl BatchKind {
@@ -266,6 +272,8 @@ impl BatchKind {
             ResetAliases => Box::new(editing::ResetAliases),
             BakePointsToPitd => Box::new(editing::BakePointsToPitd),
             SimplifyPitchPoints => Box::new(editing::SimplifyPitchPoints),
+            AutoPitchLegacy => Box::new(editing::AutoPitchEditLegacy::new()),
+            AutoPitchUnload => Box::new(editing::AutoPitchUnload),
         }
     }
 }
@@ -572,18 +580,23 @@ fn batch_lists(strings: &Strings) -> [Vec<ContextItem>; 3] {
     let batch = |key: &str, kind: Option<BatchKind>| item(key, kind.map(MenuAction::Batch));
     use BatchKind::*;
     let render = |key: &str, kind: RenderBatch| item(key, Some(MenuAction::RenderBatch(kind)));
+    // `Insert(6, ...)` and `Insert(9, ...)` run after the four items UtauV adds in front, so
+    // the breath and quantize items land between the tail edits.
     let notes = vec![
         // The original sets `InputGesture` on this item, but its menu template does not show it.
+        item("pianoroll.menu.notes.harmgen", Some(MenuAction::HarmGen)),
         render("pianoroll.menu.notes.loadrenderedpitch", RenderBatch::LoadRenderedPitch),
+        item("Auto Pitch", Some(MenuAction::AutoPitch)),
+        batch("AutoPitch (legacy)", Some(AutoPitchLegacy)),
         render("pianoroll.menu.notes.refreshrealcurves", RenderBatch::RefreshRealCurves),
         batch("pianoroll.menu.notes.addtaildash", Some(AddTailDash)),
+        item("pianoroll.menu.notes.addbreath", Some(MenuAction::AddBreath)),
         batch("pianoroll.menu.notes.addtailrest", Some(AddTailRest)),
         batch("pianoroll.menu.notes.removetaildash", Some(RemoveTailDash)),
+        item("pianoroll.menu.notes.quantize", Some(MenuAction::Quantize)),
         batch("pianoroll.menu.notes.removetailrest", Some(RemoveTailRest)),
-        item("pianoroll.menu.notes.addbreath", Some(MenuAction::AddBreath)),
         batch("pianoroll.menu.notes.octaveup", Some(OctaveUp)),
         batch("pianoroll.menu.notes.octavedown", Some(OctaveDown)),
-        item("pianoroll.menu.notes.quantize", Some(MenuAction::Quantize)),
         batch("pianoroll.menu.notes.autolegato", Some(AutoLegato)),
         item("pianoroll.menu.notes.commonnotecopy", Some(MenuAction::CommonnoteCopy)),
         item("pianoroll.menu.notes.commonnotepaste", Some(MenuAction::CommonnotePaste)),
@@ -620,6 +633,7 @@ fn batch_lists(strings: &Strings) -> [Vec<ContextItem>; 3] {
         batch("pianoroll.menu.notes.reset.vibratos", Some(ResetVibratos)),
         batch("pianoroll.menu.notes.reset.phonemetimings", Some(ClearTimings)),
         batch("pianoroll.menu.notes.reset.aliases", Some(ResetAliases)),
+        batch("AutoPitch: unload model", Some(AutoPitchUnload)),
     ];
     [notes, lyrics, resets]
 }
@@ -699,14 +713,35 @@ mod tests {
     }
 
     #[test]
-    fn the_first_notes_batch_item_loads_the_rendered_pitch_without_a_shown_gesture() {
+    fn the_notes_batch_menu_follows_utauv_with_its_inserts_after_the_added_items() {
         let strings = Strings::new("en-US");
 
-        let [notes, _, _] = batch_lists(&strings);
+        let [notes, _, resets] = batch_lists(&strings);
 
-        assert_eq!(notes[0].action, Some(MenuAction::RenderBatch(RenderBatch::LoadRenderedPitch)));
+        let actions: Vec<_> = notes.iter().take(11).map(|item| item.action.clone().unwrap()).collect();
+        assert_eq!(
+            actions,
+            vec![
+                MenuAction::HarmGen,
+                MenuAction::RenderBatch(RenderBatch::LoadRenderedPitch),
+                MenuAction::AutoPitch,
+                MenuAction::Batch(BatchKind::AutoPitchLegacy),
+                MenuAction::RenderBatch(RenderBatch::RefreshRealCurves),
+                MenuAction::Batch(BatchKind::AddTailDash),
+                MenuAction::AddBreath,
+                MenuAction::Batch(BatchKind::AddTailRest),
+                MenuAction::Batch(BatchKind::RemoveTailDash),
+                MenuAction::Quantize,
+                MenuAction::Batch(BatchKind::RemoveTailRest),
+            ]
+        );
+        assert_eq!(notes[0].header, "Generate harmonies");
         assert_eq!(notes[0].gesture, None);
-        assert_eq!(notes[1].action, Some(MenuAction::RenderBatch(RenderBatch::RefreshRealCurves)));
+        assert_eq!(notes[2].header, "Auto Pitch");
+        assert_eq!(notes[3].header, "AutoPitch (legacy)");
+        assert_eq!(notes.len(), 25);
+        assert_eq!(resets.last().unwrap().action, Some(MenuAction::Batch(BatchKind::AutoPitchUnload)));
+        assert_eq!(resets.last().unwrap().header, "AutoPitch: unload model");
     }
 
     #[test]

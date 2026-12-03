@@ -11,6 +11,7 @@ pub mod exe_setup;
 pub mod expressions_dialog;
 pub mod frq_regen;
 pub mod graph_editor;
+pub mod harm_gen;
 pub mod lyrics_dialog;
 pub mod lyrics_replace;
 pub mod merge_voicebank;

@@ -36,6 +36,7 @@ pub fn register_phonemizers_and_singers() {
         openutau_voicevox::register_all();
         openutau_neutrino::register_all();
         openutau_coeiroink::register_all();
+        crate::auto_pitch::register_loaders();
         search_all_singers();
         // Without it a CLASSIC track keeps no resampler or wavtool and renders silence.
         openutau_core::ustx::set_render_settings_validator(openutau_render::renderers::validate_render_settings);

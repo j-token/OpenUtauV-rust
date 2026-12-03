@@ -11,6 +11,7 @@ const BUTTON: f32 = 20.0;
 const GROUP_GAP: f32 = 12.0;
 /// The snap division and key `Button`s.
 const TEXT_BUTTON_WIDTH: f32 = 40.0;
+const AUTO_PITCH_WIDTH: f32 = 28.0;
 const TOP: f32 = 2.0;
 const TIPS_FONT_SIZE: f32 = 12.0;
 /// `FontSize="10"` of the snap division and key texts.
@@ -27,6 +28,8 @@ pub enum ToolbarButton {
     Vibrato,
     Pitch,
     FinalPitch,
+    /// The "AP" `Button` that runs `AutoPitchEdit`.
+    AutoPitch,
     Waveform,
     Phoneme,
     Expressions,
@@ -63,6 +66,7 @@ impl ToolbarButton {
             ToolbarButton::Vibrato => "pianoroll.toggle.vibrato",
             ToolbarButton::Pitch => "pianoroll.toggle.pitch",
             ToolbarButton::FinalPitch => "pianoroll.toggle.finalpitch",
+            ToolbarButton::AutoPitch => "Auto Pitch (Ctrl+E)",
             ToolbarButton::Waveform => "pianoroll.toggle.waveform",
             ToolbarButton::Phoneme => "pianoroll.toggle.phoneme",
             ToolbarButton::Expressions => "pianoroll.toggle.expressions",
@@ -101,9 +105,9 @@ pub fn toolbar_items(left: f32, note_params_column: Rect, show_note_params: bool
     }
     push(PitchOverwrite, BUTTON, &mut x);
     x += GROUP_GAP;
-    for button in [Vibrato, Pitch, FinalPitch, Waveform, Phoneme, Expressions, TakeLock, PhonemizerTags] {
+    for button in [Vibrato, Pitch, FinalPitch, AutoPitch, Waveform, Phoneme, Expressions, TakeLock, PhonemizerTags] {
         if button != TakeLock || show_take_lock {
-            push(button, BUTTON, &mut x);
+            push(button, if button == AutoPitch { AUTO_PITCH_WIDTH } else { BUTTON }, &mut x);
         }
     }
     x += GROUP_GAP;
@@ -152,7 +156,7 @@ impl ToolbarState<'_> {
             ToolbarButton::PlayTone => prefs.play_tone,
             ToolbarButton::Snap => self.is_snap_on,
             ToolbarButton::NoteParams => prefs.show_note_params,
-            ToolbarButton::SnapDiv | ToolbarButton::Key => false,
+            ToolbarButton::SnapDiv | ToolbarButton::Key | ToolbarButton::AutoPitch => false,
         }
     }
 
@@ -184,7 +188,7 @@ impl ToolbarState<'_> {
             ToolbarButton::PlayTone => &glyphs::TONE,
             ToolbarButton::Snap => &glyphs::SNAP,
             ToolbarButton::NoteParams => &glyphs::NOTE_PARAMS,
-            ToolbarButton::Tips | ToolbarButton::SnapDiv | ToolbarButton::Key => return None,
+            ToolbarButton::Tips | ToolbarButton::SnapDiv | ToolbarButton::Key | ToolbarButton::AutoPitch => return None,
         })
     }
 }
@@ -238,11 +242,15 @@ fn paint_item(layer: &mut Layer, item: &ToolbarItem, state: &ToolbarState, theme
                 color,
             });
         }
-        ToolbarButton::SnapDiv | ToolbarButton::Key => {
-            let text = if item.button == ToolbarButton::SnapDiv { &state.snap_div_text } else { &state.key_text };
+        ToolbarButton::SnapDiv | ToolbarButton::Key | ToolbarButton::AutoPitch => {
+            let text = match item.button {
+                ToolbarButton::SnapDiv => state.snap_div_text.as_str(),
+                ToolbarButton::Key => state.key_text.as_str(),
+                _ => "AP",
+            };
             let x = rect.x + ((rect.w - measure(text, BUTTON_TEXT_SIZE)) / 2.0).round();
             let y = rect.y + ((rect.h - line_height(BUTTON_TEXT_SIZE)) / 2.0).round();
-            layer.text(x, y, text.clone(), BUTTON_TEXT_SIZE, foreground);
+            layer.text(x, y, text.to_string(), BUTTON_TEXT_SIZE, foreground);
         }
         _ => {}
     }
@@ -263,7 +271,7 @@ pub fn toggle(button: ToolbarButton, prefs: &mut SerializablePreferences) {
         ToolbarButton::PhonemizerTags => prefs.show_phonemizer_tags = !prefs.show_phonemizer_tags,
         ToolbarButton::PlayTone => prefs.play_tone = !prefs.play_tone,
         ToolbarButton::NoteParams => prefs.show_note_params = !prefs.show_note_params,
-        ToolbarButton::TakeLock | ToolbarButton::Snap | ToolbarButton::SnapDiv | ToolbarButton::Key => {}
+        ToolbarButton::TakeLock | ToolbarButton::Snap | ToolbarButton::SnapDiv | ToolbarButton::Key | ToolbarButton::AutoPitch => {}
     }
 }
 
@@ -279,8 +287,10 @@ mod tests {
         assert_eq!(x_of(ToolbarButton::Tool(0)), 343.0);
         assert_eq!(x_of(ToolbarButton::PitchOverwrite), 543.0);
         assert_eq!(x_of(ToolbarButton::Vibrato), 575.0);
-        assert_eq!(x_of(ToolbarButton::PlayTone), 727.0);
-        assert_eq!(x_of(ToolbarButton::SnapDiv), 767.0);
+        assert_eq!(x_of(ToolbarButton::AutoPitch), 635.0);
+        assert_eq!(x_of(ToolbarButton::Waveform), 663.0);
+        assert_eq!(x_of(ToolbarButton::PlayTone), 755.0);
+        assert_eq!(x_of(ToolbarButton::SnapDiv), 795.0);
         assert_eq!(x_of(ToolbarButton::NoteParams), 778.0);
         assert!(items.iter().all(|item| item.button != ToolbarButton::TakeLock));
     }
@@ -291,6 +301,6 @@ mod tests {
 
         let x_of = |button| items.iter().find(|item| item.button == button).unwrap().rect.x;
         assert_eq!(x_of(ToolbarButton::TakeLock), x_of(ToolbarButton::Expressions) + 20.0);
-        assert_eq!(x_of(ToolbarButton::PlayTone), 747.0);
+        assert_eq!(x_of(ToolbarButton::PlayTone), 775.0);
     }
 }

@@ -910,6 +910,109 @@ impl PianoRoll {
         .detach();
     }
 
+    /// `AutoPitchEdit` through `noteBatchEditCommand`'s asynchronous path: the model loads and
+    /// infers off the UI thread under `MessageBox.ShowProcessing`, then the curve is set here.
+    fn run_auto_pitch(&mut self, main: &Entity<MainWindow>, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::views::dialogs::message_box;
+        use openutau_doc::editing::{auto_pitch_assets, AutoPitchJob};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let main_window = main.read(cx);
+        let project = main_window.doc().project();
+        let Some(part) = self.vm.part(project) else {
+            return;
+        };
+        let selected: Vec<NoteId> = self.selected_notes(part).iter().map(|n| n.id).collect();
+        let job = AutoPitchJob::prepare(project, part.id, &selected);
+        let look = main_window.look();
+        let name = look.get("Auto Pitch");
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let on_closed: Box<dyn FnOnce(&mut gpui::App)> = Box::new({
+            let cancelled = cancelled.clone();
+            move |_| cancelled.store(true, Ordering::Relaxed)
+        });
+        let processing = message_box::show_modal(window, cx, look, &format!("{name} - ? / ?"), look.get("pianoroll.menu.batch.running"), on_closed);
+        let progress = Arc::new(parking_lot::Mutex::new(None::<(usize, usize)>));
+        let task = cx.background_spawn({
+            let progress = progress.clone();
+            async move {
+                let assets = match auto_pitch_assets() {
+                    Ok(assets) => assets,
+                    Err(error) => return Err(Err(error)),
+                };
+                let Some(job) = job else {
+                    return Ok(None);
+                };
+                let mut report = |current, total| *progress.lock() = Some((current, total));
+                job.compute(assets.model.as_ref(), &assets.config, &assets.vocab, &mut report, &|| cancelled.load(Ordering::Relaxed)).map_err(Ok)
+            }
+        });
+        let main = main.downgrade();
+        cx.spawn_in(window, async move |_, cx| {
+            let mut task = task;
+            let result = loop {
+                let tick = cx.background_executor().timer(Duration::from_millis(100));
+                match futures::future::select(&mut task, tick).await {
+                    futures::future::Either::Left((result, _)) => break result,
+                    futures::future::Either::Right(_) => {
+                        if let (Some(handle), Some((current, total))) = (processing, progress.lock().take()) {
+                            let _ = cx.update(|_, app| message_box::set_text(&handle, &format!("{name}: {current} / {total}"), app));
+                        }
+                    }
+                }
+            };
+            let _ = cx.update(|window, app| {
+                if let Some(handle) = processing {
+                    message_box::close(&handle, app);
+                }
+                match result {
+                    Ok(Some(curve)) => {
+                        if let Some(main) = main.upgrade() {
+                            main.update(app, |main, cx| {
+                                main.edit_doc(|doc| curve.apply(doc));
+                                cx.notify();
+                            });
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(Err(load)) => message_box::show_error(window, app, look, &anyhow::anyhow!(load.title), &load.message),
+                    Err(Ok(error)) => {
+                        log::error!("Failed to run Editing Macro: {error:#}");
+                        message_box::show_error(window, app, look, &error, look.get("errors.failed.runeditingmacro"));
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The `HarmGenDialog` for the part's track, then `HarmGenEdit` on the selection.
+    fn open_harm_gen(&mut self, main: &Entity<MainWindow>, window: &mut Window, cx: &mut Context<Self>) {
+        let main_window = main.read(cx);
+        let project = main_window.doc().project();
+        let Some(part) = self.vm.part(project) else {
+            return;
+        };
+        let (part_id, track_no) = (part.id, part.track_no);
+        let selected: Vec<NoteId> = self.selected_notes(part).iter().map(|n| n.id).collect();
+        let source = crate::views::dialogs::harm_gen::Source::of(project);
+        let look = main_window.look();
+        let main = main.downgrade();
+        let on_finish = Box::new(move |config, _: &mut Window, cx: &mut gpui::App| {
+            let edit = openutau_doc::editing::HarmGenEdit::new(config);
+            let _ = main.update(cx, |main, cx| {
+                main.edit_doc(|doc| openutau_doc::editing::BatchEdit::run(&edit, doc, part_id, &selected));
+                cx.notify();
+            });
+        });
+        crate::views::dialogs::harm_gen::open(window, cx, look, source, track_no, on_finish);
+    }
+
+    fn run_batch(main: &Entity<MainWindow>, part_id: PartId, selected: &[NoteId], kind: notes_menu::BatchKind, cx: &mut Context<Self>) {
+        let edit = kind.edit();
+        main.update(cx, |main, _| main.edit_doc(|doc| edit.run(doc, part_id, selected)));
+    }
+
     /// `AddBreathNote`: asks for the breath lyric, "br" at first, for the selected notes.
     fn add_breath_note(&mut self, main: &Entity<MainWindow>, window: &mut Window, cx: &mut Context<Self>) {
         use crate::views::dialogs::{message_box, type_in};
@@ -1868,9 +1971,10 @@ impl PianoRoll {
             }
             MenuAction::Batch(kind) => {
                 let selected = self.vm.part(project).map(|part| self.selected_notes(part).iter().map(|n| n.id).collect::<Vec<_>>()).unwrap_or_default();
-                let edit = kind.edit();
-                main.update(cx, |main, _| main.edit_doc(|doc| edit.run(doc, part_id, &selected)));
+                Self::run_batch(main, part_id, &selected, kind, cx);
             }
+            MenuAction::HarmGen => self.open_harm_gen(main, window, cx),
+            MenuAction::AutoPitch => self.run_auto_pitch(main, window, cx),
             MenuAction::RenderBatch(kind) => self.run_render_batch(main, kind, window, cx),
             MenuAction::RegenerateDiffSinger => self.regenerate_diffsinger_phrase(main, cx),
             MenuAction::RerollTakeLock => {
@@ -2102,6 +2206,11 @@ impl PianoRoll {
         if let Some(item) = self.toolbar_item_at(main.read(cx), &layout, window, x, y) {
             if let Some((_, state)) = self.toolbar_tip.as_mut() {
                 *state = ToolTipState::Dismissed;
+            }
+            if item.button == ToolbarButton::AutoPitch {
+                self.run_auto_pitch(&main, window, cx);
+                cx.notify();
+                return;
             }
             let main_window = main.read(cx);
             self.on_toolbar_click(&item, main_window.doc().project(), main_window.strings());
@@ -3443,6 +3552,14 @@ impl PianoRoll {
             "r" if ctrl_only => {
                 if !self.selection.is_empty() {
                     self.run_render_batch(&main, notes_menu::RenderBatch::LoadRenderedPitch, window, cx);
+                }
+            }
+            "e" if ctrl_only => self.run_auto_pitch(&main, window, cx),
+            "t" if ctrl_only => {
+                let project = main.read(cx).doc().project();
+                if let Some(part) = self.vm.part(project) {
+                    let (part_id, selected) = (part.id, self.selected_notes(part).iter().map(|n| n.id).collect::<Vec<_>>());
+                    Self::run_batch(&main, part_id, &selected, notes_menu::BatchKind::AutoPitchLegacy, cx);
                 }
             }
             "space" if no_modifiers => main.update(cx, |main, cx| {
