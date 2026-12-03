@@ -55,6 +55,7 @@ fn migrate_legacy_data() {
 fn main() {
     logging::init();
     migrate_legacy_data();
+    openutau_core::util::path_manager::PathManager::inst().copy_csharp_settings();
     logging::apply_preferences();
     Application::new().with_assets(icons::Assets).run(|cx: &mut App| {
         let path_manager = openutau_core::util::path_manager::PathManager::inst();

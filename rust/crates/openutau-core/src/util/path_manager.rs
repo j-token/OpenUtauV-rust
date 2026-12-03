@@ -29,6 +29,11 @@ static INSTANCE: Lazy<PathManager> = Lazy::new(PathManager::detect);
 const DATA_PATH_VARIABLE: &str = "OPENUTAU_DATA_PATH";
 const APP_FOLDER: &str = "UtauV";
 
+const CSHARP_PREFS_FILE: &str = "prefs.json";
+const RUST_PREFS_FILE: &str = "prefs-rust.json";
+const CSHARP_NOTE_PRESETS_FILE: &str = "note-defaults.json";
+const RUST_NOTE_PRESETS_FILE: &str = "note-defaults-rust.json";
+
 const SIZE_UNITS:[&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
 
 /// The Windows folders of a UtauV executable.
@@ -182,7 +187,22 @@ impl PathManager {
         self.data_path.join("Logs").join("log.txt")
     }
     pub fn prefs_file_path(&self) -> PathBuf {
-        self.prefs_dir.join("prefs.json")
+        self.prefs_dir.join(RUST_PREFS_FILE)
+    }
+
+    /// Copies UtauV's prefs.json and note-defaults.json to this port's own files the first time,
+    /// so that saving here never rewrites UtauV's settings.
+    pub fn copy_csharp_settings(&self) {
+        for (csharp_file, rust_file) in [(CSHARP_PREFS_FILE, RUST_PREFS_FILE), (CSHARP_NOTE_PRESETS_FILE, RUST_NOTE_PRESETS_FILE)] {
+            let (from, to) = (self.prefs_dir.join(csharp_file), self.prefs_dir.join(rust_file));
+            if to.exists() || !from.is_file() {
+                continue;
+            }
+            match std::fs::copy(&from, &to) {
+                Ok(_) => log::info!("Copied {} to {}.", from.display(), to.display()),
+                Err(e) => log::error!("Failed to copy {} to {}: {e}", from.display(), to.display()),
+            }
+        }
     }
     pub fn themes_path(&self) -> PathBuf {
         self.data_path.join("Themes")
@@ -191,7 +211,7 @@ impl PathManager {
         self.data_path.join("SingerThemes")
     }
     pub fn note_presets_file_path(&self) -> PathBuf {
-        self.prefs_dir.join("note-defaults.json")
+        self.prefs_dir.join(RUST_NOTE_PRESETS_FILE)
     }
     /// Where OpenUtau kept the note defaults, read when note-defaults.json does not exist yet.
     pub fn legacy_note_presets_file_path(&self) -> PathBuf {
@@ -316,7 +336,8 @@ fn windows_layout(binary_path: &Path, root_path: &Path, bin_chain: Vec<PathBuf>,
         legacy_data_sources.push(root_path.to_path_buf());
         WindowsLayout { data_path: root_path.join("Data"), prefs_dir: root_path.to_path_buf(), legacy_data_sources, is_installed: false }
     };
-    if !portable.prefs_dir.join("prefs.json").is_file() && installed.prefs_dir.join("prefs.json").is_file() {
+    let has_settings = |dir: &Path| dir.join(RUST_PREFS_FILE).is_file() || dir.join(CSHARP_PREFS_FILE).is_file();
+    if !has_settings(&portable.prefs_dir) && has_settings(&installed.prefs_dir) {
         return WindowsLayout { is_installed: false, ..installed };
     }
     portable
@@ -424,8 +445,8 @@ mod tests {
     fn another_data_folder_takes_prefs_and_the_cache_under_it_along() {
         let moved = paths("app", "app/Cache").with_data_path(PathBuf::from("test-data"));
 
-        assert_eq!(moved.prefs_file_path(), Path::new("test-data/prefs.json"));
-        assert_eq!(moved.note_presets_file_path(), Path::new("test-data/note-defaults.json"));
+        assert_eq!(moved.prefs_file_path(), Path::new("test-data/prefs-rust.json"));
+        assert_eq!(moved.note_presets_file_path(), Path::new("test-data/note-defaults-rust.json"));
         assert_eq!(moved.cache_path, Path::new("test-data/Cache"));
         assert!(moved.legacy_data_sources.is_empty());
     }
@@ -516,6 +537,21 @@ mod tests {
         assert_eq!(layout.prefs_dir, install.documents_app_dir);
         assert_eq!(layout.data_path, install.documents_app_dir.join("Data"));
         assert!(!layout.is_installed);
+    }
+
+    #[test]
+    fn utauv_settings_are_copied_once_and_left_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("prefs.json"), r#"{"Beta":true}"#).unwrap();
+        std::fs::write(dir.path().join("note-defaults-rust.json"), "rust").unwrap();
+        std::fs::write(dir.path().join("note-defaults.json"), "csharp").unwrap();
+        let paths = paths("", "").with_data_path(dir.path().to_path_buf());
+
+        paths.copy_csharp_settings();
+
+        assert_eq!(std::fs::read_to_string(paths.prefs_file_path()).unwrap(), r#"{"Beta":true}"#);
+        assert_eq!(std::fs::read_to_string(paths.note_presets_file_path()).unwrap(), "rust");
+        assert_eq!(std::fs::read_to_string(dir.path().join("prefs.json")).unwrap(), r#"{"Beta":true}"#);
     }
 
     #[test]
