@@ -1268,6 +1268,8 @@ impl MainWindow {
             TrackAction::MoveDown => tracks_edit::move_track(&mut self.doc, track_no, false),
             TrackAction::Duplicate => tracks_edit::duplicate_track(&mut self.doc, track_no, true),
             TrackAction::DuplicateSettings => tracks_edit::duplicate_track(&mut self.doc, track_no, false),
+            TrackAction::StandardizeSettings => tracks_edit::standardize_settings(&mut self.doc, track_no, &self.vm.selected_tracks),
+            TrackAction::RotateSelectedTrackSingers => tracks_edit::rotate_selected_track_singers(&mut self.doc, track_no, &self.vm.selected_tracks),
             TrackAction::Rename => {
                 let Some(name) = project.tracks.get(track_no).map(|t| t.track_name.clone()) else {
                     return;

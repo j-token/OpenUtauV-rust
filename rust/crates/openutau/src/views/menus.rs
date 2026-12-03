@@ -186,6 +186,8 @@ pub enum TrackAction {
     UnsoloAll,
     TrackColor,
     VoiceColorRemapping,
+    StandardizeSettings,
+    RotateSelectedTrackSingers,
     MixFx,
 }
 
@@ -201,6 +203,8 @@ pub fn track_context_menu(strings: &Strings, track_no: usize) -> Vec<MenuEntry> 
         action("tracks.duplicate", TrackAction::Duplicate),
         action("tracks.duplicatesettings", TrackAction::DuplicateSettings),
         action("dialogs.voicecolorremapping", TrackAction::VoiceColorRemapping),
+        action("tracks.standardizesettings", TrackAction::StandardizeSettings),
+        action("tracks.rotateselectedtracksingers", TrackAction::RotateSelectedTrackSingers),
         MenuEntry::Separator,
         action("tracks.mixfx", TrackAction::MixFx),
     ]

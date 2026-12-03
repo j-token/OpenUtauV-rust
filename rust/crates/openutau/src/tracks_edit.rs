@@ -7,9 +7,9 @@ use openutau_core::ustx::{
 };
 use openutau_core::util::preferences;
 use openutau_doc::commands::{
-    AddPartCommand, AddTrackCommand, MovePartCommand, MoveTrackCommand, PartFadeCommand, RemovePartCommand,
-    RemoveTrackCommand, ResizeVoicePartCommand, ResizeWavePartCommand, TrackChangePhonemizerCommand,
-    TrackChangeRenderSettingCommand, TrackChangeSingerCommand,
+    AddPartCommand, AddTrackCommand, ConfigureExpressionsCommand, MovePartCommand, MoveTrackCommand, PartFadeCommand,
+    RemovePartCommand, RemoveTrackCommand, ResizeVoicePartCommand, ResizeWavePartCommand, TrackChangePhonemizerCommand,
+    TrackChangeRenderSettingCommand, TrackChangeSingerCommand, TrackTextCommand,
 };
 use openutau_doc::{DocManager, Notification};
 use openutau_render::renderers;
@@ -80,9 +80,25 @@ pub fn select_singer(doc: &mut DocManager, track_no: usize, singer: Option<Singe
     if unchanged {
         return false;
     }
-    let renderer = renderers::renderer_for(track);
     doc.start_undo_group(Some("command.track.singer"), false);
-    match &singer {
+    apply_singer_to_track(doc, track_no, singer.as_ref());
+    doc.notify(Notification::VoiceColorRemapping { track_no: track_no as i32, validate: true });
+    doc.end_undo_group();
+
+    if let Some(selected) = singer.filter(|s| s.found() && !s.id().is_empty()) {
+        remember_recent(&mut preferences::get_mut().recent_singers, &selected.id(), 16);
+    }
+    preferences::save();
+    true
+}
+
+/// `ApplySingerToTrack`, inside the caller's undo group.
+fn apply_singer_to_track(doc: &mut DocManager, track_no: usize, singer: Option<&SingerRef>) {
+    let Some(track) = doc.project().tracks.get(track_no) else {
+        return;
+    };
+    let renderer = renderers::renderer_for(track);
+    match singer {
         Some(selected) => {
             let command = TrackChangeSingerCommand::new(doc.project(), track_no, Some(selected.clone()));
             doc.execute(Box::new(command));
@@ -107,14 +123,121 @@ pub fn select_singer(doc: &mut DocManager, track_no: usize, singer: Option<Singe
             doc.execute(Box::new(TrackChangeRenderSettingCommand::new(doc.project(), track_no, URenderSettings::default())));
         }
     }
-    doc.notify(Notification::VoiceColorRemapping { track_no: track_no as i32, validate: true });
-    doc.end_undo_group();
+}
 
-    if let Some(selected) = singer.filter(|s| s.found() && !s.id().is_empty()) {
-        remember_recent(&mut preferences::get_mut().recent_singers, &selected.id(), 16);
+/// `GetBatchTargetTracks`: every selected track when `track_no` is one of several selected,
+/// otherwise `track_no` alone.
+pub fn batch_target_tracks(track_no: usize, selected: &[usize]) -> Vec<usize> {
+    if selected.len() > 1 && selected.contains(&track_no) {
+        let mut tracks = selected.to_vec();
+        tracks.sort_unstable();
+        return tracks;
     }
-    preferences::save();
-    true
+    vec![track_no]
+}
+
+fn batch_or_all_tracks(doc: &DocManager, track_no: usize, selected: &[usize]) -> Vec<usize> {
+    let targets = batch_target_tracks(track_no, selected);
+    if targets.len() <= 1 {
+        return (0..doc.project().tracks.len()).collect();
+    }
+    targets
+}
+
+fn same_singer(a: Option<&SingerRef>, b: Option<&SingerRef>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.id() == b.id() && a.found() == b.found(),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// `StandardizeSettings`: this track's singer, phonemizer, renderer, mute, volume, pan, color
+/// and expressions on the other selected tracks, or on every track with fewer than two selected.
+pub fn standardize_settings(doc: &mut DocManager, track_no: usize, selected: &[usize]) {
+    let Some(source) = doc.project().tracks.get(track_no).cloned() else {
+        return;
+    };
+    let targets = batch_or_all_tracks(doc, track_no, selected);
+    let factory = api::find_factory(&source.phonemizer_id);
+    doc.start_undo_group(Some("command.track.setting"), false);
+    for target in targets.into_iter().filter(|&t| t != track_no) {
+        let Some(target_track) = doc.project().tracks.get(target) else {
+            continue;
+        };
+        if !same_singer(source.singer_ref.as_ref(), target_track.singer_ref.as_ref()) {
+            apply_singer_to_track(doc, target, source.singer_ref.as_ref());
+        }
+        if let Some(factory) = &factory {
+            if doc.project().tracks[target].phonemizer_id != source.phonemizer_id {
+                doc.execute(Box::new(TrackChangePhonemizerCommand::new(doc.project(), target, factory)));
+            }
+        }
+        doc.execute(Box::new(TrackChangeRenderSettingCommand::new(doc.project(), target, source.renderer_settings.clone())));
+        doc.execute(Box::new(TrackSettingsCommand::new(doc.project(), target, source.mute, source.volume, source.pan)));
+        doc.execute(Box::new(TrackTextCommand::change_color(doc.project(), target, source.track_color.clone())));
+        let descriptors = doc.project().expressions.values().cloned().collect();
+        doc.execute(Box::new(ConfigureExpressionsCommand::with_track(doc.project(), descriptors, target, source.track_expressions.clone())));
+    }
+    doc.notify(Notification::VoiceColorRemapping { track_no: -1, validate: true });
+    doc.end_undo_group();
+}
+
+/// `RotateSelectedTrackSingers`: each target track takes the next one's singer, the last the
+/// first's.
+pub fn rotate_selected_track_singers(doc: &mut DocManager, track_no: usize, selected: &[usize]) {
+    let targets = batch_or_all_tracks(doc, track_no, selected);
+    if targets.len() <= 1 {
+        return;
+    }
+    let singers: Vec<Option<SingerRef>> = targets.iter().map(|&t| doc.project().tracks.get(t).and_then(|t| t.singer_ref.clone())).collect();
+    doc.start_undo_group(Some("command.track.singer"), false);
+    for (i, &target) in targets.iter().enumerate() {
+        apply_singer_to_track(doc, target, singers[(i + 1) % singers.len()].as_ref());
+    }
+    doc.notify(Notification::VoiceColorRemapping { track_no: -1, validate: true });
+    doc.end_undo_group();
+}
+
+/// `TrackChangeSettingsCommand`: mute, volume and pan of one track.
+pub struct TrackSettingsCommand {
+    track_no: usize,
+    old: (bool, f64, f64),
+    new: (bool, f64, f64),
+}
+
+impl TrackSettingsCommand {
+    pub fn new(project: &UProject, track_no: usize, mute: bool, volume: f64, pan: f64) -> Self {
+        let old = project.tracks.get(track_no).map_or((false, 0.0, 0.0), |t| (t.mute, t.volume, t.pan));
+        TrackSettingsCommand { track_no, old, new: (mute, volume, pan) }
+    }
+
+    fn apply(&self, project: &mut UProject, (mute, volume, pan): (bool, f64, f64)) {
+        if let Some(track) = project.tracks.get_mut(self.track_no) {
+            track.mute = mute;
+            track.volume = volume;
+            track.pan = pan;
+        }
+        let solo_track_exists = project.tracks.iter().any(|t| t.solo);
+        for track in &mut project.tracks {
+            track.muted = !track.solo && (track.mute || solo_track_exists);
+        }
+    }
+}
+
+impl openutau_doc::UCommand for TrackSettingsCommand {
+    fn execute(&mut self, project: &mut UProject) {
+        self.apply(project, self.new);
+    }
+    fn unexecute(&mut self, project: &mut UProject) {
+        self.apply(project, self.old);
+    }
+    fn validate_options(&self) -> openutau_core::ustx::ValidateOptions {
+        openutau_core::ustx::ValidateOptions { skip_timing: true, skip_phonemizer: true, ..Default::default() }
+    }
+    fn description(&self) -> String {
+        "Change track settings".into()
+    }
 }
 
 fn try_change_phonemizer(doc: &mut DocManager, track_no: usize, id: &str) -> bool {
@@ -707,6 +830,40 @@ mod tests {
 
     fn track_names(doc: &DocManager) -> Vec<String> {
         doc.project().tracks.iter().map(|t| t.track_name.clone()).collect()
+    }
+
+    #[test]
+    fn a_header_action_covers_the_selection_only_when_its_track_is_one_of_several_selected() {
+        assert_eq!(batch_target_tracks(1, &[3, 1, 2]), vec![1, 2, 3]);
+        assert_eq!(batch_target_tracks(0, &[3, 1, 2]), vec![0]);
+        assert_eq!(batch_target_tracks(1, &[1]), vec![1]);
+    }
+
+    #[test]
+    fn standardizing_copies_the_mix_and_color_to_every_track_in_one_undo_step() {
+        let mut doc = doc_with(&["A", "B", "C"], &[]);
+        doc.project_mut().tracks[0].volume = -6.0;
+        doc.project_mut().tracks[0].pan = 25.0;
+        doc.project_mut().tracks[0].mute = true;
+        doc.project_mut().tracks[0].track_color = "Red".into();
+
+        standardize_settings(&mut doc, 0, &[]);
+
+        for track in &doc.project().tracks[1..] {
+            assert_eq!((track.volume, track.pan, track.mute, track.track_color.as_str()), (-6.0, 25.0, true, "Red"));
+            assert!(track.muted);
+        }
+        doc.undo();
+        assert!(doc.project().tracks[1..].iter().all(|t| t.volume == 0.0 && !t.mute && t.track_color != "Red"));
+    }
+
+    #[test]
+    fn rotating_with_one_track_does_nothing() {
+        let mut doc = doc_with(&["A"], &[]);
+
+        rotate_selected_track_singers(&mut doc, 0, &[]);
+
+        assert!(!doc.undo_state().0);
     }
 
     #[test]
