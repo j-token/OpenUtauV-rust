@@ -19,7 +19,7 @@ UtauV에서 저장한 .ustx를 Rust판으로 열고 다시 저장한 뒤 UtauV�
 
 | 필드 | 위치 | Rust 현황 | 처리 |
 |---|---|---|---|
-| 교차합성 표현 `xsyc` | 프로젝트 표현 목록, 트랙·음소 표현 값 | `clry` | 쓸 때는 `xsyc`, 읽을 때는 둘 다 받음 (B-02) |
+| 교차합성 표현 `xsyc` | 프로젝트 표현 목록, 트랙·음소 표현 값 | `clry` | UtauV처럼 `xsyc`만 쓴다. `clry` 변환은 없다(사용자 결정 "원본을 최대한 따른다", 2026-12-03) |
 | `preserved_ranges` (start, end) | UPart | 없음 | 필드 추가. 기능은 P5 |
 | `diff_singer_retake` (정수) | UNote | 없음 | 필드 추가. 기능은 P5 |
 | 비브라토 `variation`, `pitch_variation`(0~2), `variation_freq`(0.1~8), `variation_seed` | UVibrato | 없음 | 필드와 범위 보정 추가. 렌더 반영은 P4 |
@@ -89,7 +89,13 @@ ustx.쓰기(프로젝트):
 
 | ID | 막힌 것 | 임시 처리 | 해결 조건 |
 |---|---|---|---|
-| B-02 | `xsyc`로 저장한 파일은 원본 OpenUtau(C#·Rust 모두)에서 교차합성 곡선이 사라진다. UtauV와 같은 선택이지만, 두 Rust 저장소가 다른 키를 쓰게 된다 | UtauV와 같게 `xsyc`로 쓰고 `clry`는 읽기만 | 사용자가 원본 OpenUtau 호환을 위해 `clry`도 함께 써야 하는지 결정 |
+| B-02 (해결) | `xsyc`로 저장한 파일은 원본 OpenUtau에서 교차합성 곡선이 사라진다 | — | 2026-12-03 사용자 결정: UtauV를 최대한 따른다. `xsyc`만 쓰고 읽는다 |
+
+## 진행 (2026-12-03)
+
+완료: `xsyc`, required 표현식 22개, `UTickRange`·`preserved_ranges`, `diff_singer_retake`, 비브라토 변형 필드와 범위 보정, 새 노트의 `variation_seed`, 가수 종류 Neutrino·Coeiroink, 음성 색 옵션 생성, 자동 저장 `.tmp` 교체와 RecoveryPath 조건, 가져온 보컬 모드 판별을 UtauV `MainWindow.IsImportedVocalModeCurve` 규칙으로 변경. 모르는 키는 프로젝트·트랙·파트·노트·음소 오버라이드에서 `$unknown_keys`로 보존한다(serde flatten은 숫자처럼 보이는 문자열을 바꾸고 인라인 출력을 깨서 쓰지 않음). 트랙 `phonemizer` 값은 이미 C#과 같다.
+
+미룬 것: SimplexNoise와 비브라토 변형 렌더(P4), `UPhoneme.ValidateDuration` 재작성·ExtendEndingPhonemes(P5), `UVoicePart.FailPhraseSource`, `MarkSingerUsed`, 사인파 렌더러 폴백, USinger 런타임 멤버(팀, 립싱크 초상화, 지문, 버전 확인), Neutrino·Coeiroink 렌더러·가수 팩토리와 가수 종류 UI 목록(P7), `note_presets.rs` VibratoPreset의 변형 필드.
 
 샘플 .ustx가 부족하면 B-06([P1](phase-1-호환성-기반.md#막힌-점))을 따른다.
 
