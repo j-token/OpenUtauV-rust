@@ -158,7 +158,7 @@ stateDiagram-v2
 1. `SerializablePreferences`에 필드를 추가하고 `extra` 맵을 붙인다. 이 단계에서는 필드를 읽고 쓰기만 하고 기능은 각 단계에서 붙인다.
 2. 저장을 임시 파일 교체 방식으로 바꾼다.
 3. `PathManager`를 위 표대로 고친다. `prefs_file_path()`와 `note_presets_file_path()`를 prefs 폴더 기준으로 바꾼다.
-4. `note-defaults.json` 읽기·쓰기와 레거시 `notepresets.json` 읽기를 맞춘다.
+4. `note-defaults.json` 읽기·쓰기와 레거시 `notepresets.json` 읽기를 맞춘다. 데이터 폴더가 아직 없는 첫 실행에서 지금은 "Failed to save note presets"(os error 3)가 로그에 남는다(P0 실행 확인 중 발견). 저장 전에 폴더를 만든다.
 5. 레거시 데이터 옮기기와 그 대화상자를 만든다.
 6. 캐시 다중 경로, 추가 리샘플러 경로, 가수 테마 폴더를 더한다.
 

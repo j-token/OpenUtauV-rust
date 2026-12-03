@@ -37,11 +37,14 @@ flowchart LR
 
 ## 구현 순서
 
-1. UtauV 원본 워크플로를 비활성화한다: `build.yml`, `release-cleanup.yml`, `discord-commit-notifications.yml`, `release-to-utauv-repo.yml`, `auto-merge.yml`, `stale.yml`. 파일을 지우지 않는 것은 `utauv` 병합 때 충돌을 피하기 위해서다. GitHub는 워크플로를 처음 실행될 때 등록하므로, 등록 전에는 비활성화할 수 없다. 2026-12-03에 `discord-commit-notifications.yml`만 등록되어 비활성화했다. 나머지는 등록되는 대로 같은 처리를 하고, `gh api repos/j-token/OpenUtauV-rust/actions/workflows`로 상태를 확인한다. `rust/docs`는 루트 `.gitignore`의 `docs/` 규칙에 걸리므로 이 로드맵은 `rust/utauv-port/`에 둔다.
-2. 창 제목, 정보 대화상자, 업데이터에 흩어진 앱 이름과 저장소 주소를 상수 하나로 모은다.
-3. `UtauV-rust.nsi`를 만든다. 원본과 겹치지 않게 설치 폴더 `UtauV-Rust`, 제거 키, 바로가기 이름을 정한다.
-4. 아이콘을 UtauV 것으로 바꾼다(B-07이 풀린 뒤).
-5. `rust-windows.yml`의 산출물 이름과 릴리스 본문을 UtauV에 맞춘다.
+1. UtauV 원본 워크플로가 이 저장소에서 저절로 돌지 않게 한다. **완료.** `discord-commit-notifications.yml`은 GitHub에서 비활성화했다. 예약 실행이 있던 `build.yml`, `release-cleanup.yml`, `stale.yml`은 등록 전이라 끌 수 없어서 `schedule:`을 지우고 수동 실행만 남겼다(`utauv` 병합 때 이 세 곳은 다시 지운다). 나머지(`release-to-utauv-repo.yml`, `auto-merge.yml`)는 수동 실행이나 PR 이벤트에서만 돈다.
+2. 앱 이름과 주소를 `rust/crates/openutau/src/app_info.rs`에 모은다. **완료.** 창 제목 `UtauV v…`, 도움말·이슈·업데이터 링크는 emeraldsingers/UtauV. DAW 연동 경로(`%TEMP%\OpenUtau\PluginServers`)와 User-Agent는 UtauV C#도 `OpenUtau`를 쓰므로 그대로 둔다.
+3. exe 이름을 UtauV C#과 같은 `UtauV.exe`로 바꾼다. **완료.** 바이너리 crate 이름이 바뀌어도 앱 로그가 남도록 `logging::is_app_target`이 자기 crate 이름도 받는다.
+4. `UtauV-rust.nsi`를 만든다. **완료.** 설치 폴더 `UtauV-Rust`, 제거 키 `UtauV-Rust`, 바로가기 "UtauV (Rust)".
+5. `rust-windows.yml`의 산출물 이름과 릴리스 본문을 UtauV에 맞춘다. **완료.**
+6. 병합으로 바뀐 UtauV 자산 때문에 깨진 곳을 고친다. **완료.** UtauV `Strings.axaml`에 없는 원본 OpenUtau 기능 문자열 6개는 `i18n::PORT_ONLY_STRINGS`로 보충했다. 업데이터 아이콘 테스트 기대값을 UtauV 아이콘(가장 큰 PNG 256px)에 맞췄다.
+
+아이콘·로고는 병합으로 `OpenUtau/Assets/`가 UtauV 자산이 되면서 이미 UtauV 것이 쓰인다(B-07).
 
 ## 최소 검증
 
@@ -53,7 +56,7 @@ flowchart LR
 
 | ID | 막힌 것 | 임시 처리 | 해결 조건 |
 |---|---|---|---|
-| B-07 | UtauV 이름·아이콘·로고를 이 포팅에 써도 되는지. 코드는 MIT지만 로고와 캐릭터 그림은 따로 권리가 있을 수 있다 | 이름만 "UtauV (Rust)"로 쓰고 아이콘은 기존 OpenUtau 아이콘을 유지 | UtauV 쪽 허락을 받거나, 사용자가 쓸 아이콘을 정함 |
+| B-07 | UtauV 이름·아이콘·로고를 이 포팅에 써도 되는지. 코드는 MIT지만 로고와 캐릭터 그림은 따로 권리가 있을 수 있다 | 병합된 UtauV 자산(`OpenUtau/Assets/`)을 그대로 씀. 공개 릴리스 전에 결정 | UtauV 쪽 허락을 받거나, 사용자가 쓸 아이콘을 정함 |
 
 ## 종료 조건
 
