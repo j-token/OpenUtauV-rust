@@ -1380,6 +1380,29 @@ impl Playback {
         self.manager.export_mixdown(Arc::new(doc.project().clone()), path, start_tick, end_tick);
     }
 
+    /// `RenderMixdown` awaited by the video export: writes the whole mix to `path` on the thread
+    /// that calls it and tells whether it did. The second closure cancels it, without the error
+    /// a cancelled export would otherwise show.
+    pub fn mixdown_job(&self, doc: &DocManager, path: PathBuf) -> (impl FnOnce() -> bool + Send + 'static, impl FnOnce() + Send + 'static) {
+        let project = Arc::new(doc.project().clone());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (manager, stopper, flag) = (self.manager.clone(), self.manager.clone(), cancelled.clone());
+        let render = move || match manager.write_mixdown(project, &path, 0, -1) {
+            Ok(()) => true,
+            Err(failure) => {
+                if !flag.load(Ordering::SeqCst) {
+                    manager.report_export_failure(failure);
+                }
+                false
+            }
+        };
+        let cancel = move || {
+            cancelled.store(true, Ordering::SeqCst);
+            stopper.export_cancellation.lock().cancel();
+        };
+        (render, cancel)
+    }
+
     /// Export > WAV: one file per unmuted track; `end_tick` -1 exports the whole project.
     pub fn export_tracks(&self, doc: &DocManager, path: PathBuf, start_tick: i32, end_tick: i32) {
         self.manager.export_tracks(Arc::new(doc.project().clone()), path, start_tick, end_tick);

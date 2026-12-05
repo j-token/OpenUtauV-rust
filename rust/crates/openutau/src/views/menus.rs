@@ -39,6 +39,7 @@ pub enum MenuCommand {
     SaveAs,
     ImportTracks,
     ImportAudio,
+    ExportVideo,
     ExportUst,
     ExportUstTo,
     ExportMidi,
@@ -358,6 +359,7 @@ pub fn main_menu(strings: &Strings, state: &MainMenuState) -> Vec<MenuItem> {
             ),
         ])),
         MenuEntry::Item(item(s, "menu.file.exportproject").children(entries([
+            item(s, "menu.file.exportvideo").command(MenuCommand::ExportVideo),
             item(s, "menu.file.exportust").command(MenuCommand::ExportUst),
             item(s, "menu.file.exportustto").command(MenuCommand::ExportUstTo),
             item(s, "menu.file.exportmidi").command(MenuCommand::ExportMidi),

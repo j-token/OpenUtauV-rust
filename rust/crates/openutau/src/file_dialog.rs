@@ -26,6 +26,7 @@ pub const CCS: FileType = FileType { name: "CCS", extensions: &["ccs"] };
 pub const AUDIO_FILES: FileType = FileType { name: "Audio Files", extensions: &["wav", "mp3", "ogg", "opus", "flac", "m4a"] };
 pub const DS: FileType = FileType { name: "DS", extensions: &["ds"] };
 pub const WAV: FileType = FileType { name: "WAV", extensions: &["wav"] };
+pub const MP4: FileType = FileType { name: "MP4 Video", extensions: &["mp4"] };
 pub const ARCHIVE_FILES: FileType = FileType { name: "Archive File", extensions: &["zip", "rar", "uar", "vogeon", "oudep"] };
 pub const EXE: FileType = FileType { name: "EXE", extensions: &["exe"] };
 pub const EXPRESSION_GRAPH: FileType = FileType { name: "Expression Graph", extensions: &["ougraph"] };

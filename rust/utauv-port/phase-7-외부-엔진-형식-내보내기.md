@@ -21,7 +21,7 @@ NEUTRINO와 COEIROINK 가수로 렌더할 수 있고, CCS·Tssln을 가져오고
 | Tssln 가져오기 | VoiSona 프로젝트 | 없음 | M |
 | SVP 가져오기 옵션 | 곡선별 토글, 고급 항목 접기, 보컬 모드 대응표 | 있음(옵션 대화상자) | M |
 | 선택 구간 내보내기 | 선택한 구간만 오디오로 | 있음 | S |
-| 영상 내보내기 | 해상도 0.5x/1x/2x, FPS 선택, FFmpeg로 MP4 | 없음(오프스크린 그리기 불가, 진행 참고) | L |
+| 영상 내보내기 | 해상도 0.5x/1x/2x, FPS 선택, FFmpeg로 MP4 | 있음(tiny-skia로 따로 그림, 진행 참고) | L |
 | 립싱크 | 모음·자음 종류로 입 모양 값을 계산, 80ms 앞서 보간 | 일부(계산·피아노 롤, 가수 이미지 읽기 없음) | M |
 | 온라인 패키지 관리 | 레지스트리에서 설치·업데이트, 버전 보관, 요구사항 검사 | 일부(설치된 것만 나열) | L |
 | 업데이터 채널 | 안정/프리릴리스, 릴리스 메타데이터 | 일부 | S-M |
@@ -162,15 +162,40 @@ C#을 그대로 따른 동작(원본 버그일 수 있음):
 | 항목 | 이유 |
 |---|---|
 | 트랙 헤더 아이콘 립싱크(`TrackHeaderViewModel.UpdateAvatarLipSync`) | 가수 이미지는 이제 읽히지만 앱 쪽은 피아노 롤만 연결했다. `SingerImages`·`LipSyncBlender`를 그대로 쓸 수 있다 |
-| 영상 내보내기 | 아래 시험 결과 |
+| 영상 내보내기 | 아래 "영상 내보내기"에서 대안 1로 했다 |
 
-영상 내보내기 시험 결과: GPUI 0.2.2에는 창의 프레임을 CPU로 읽어 오는 공개 API가 없다. Windows 렌더러는 DirectX 스왑체인에 바로 그리고, 소스에서 GPU→CPU 복사(`D3D11_USAGE_STAGING`)는 DirectWrite 글리프 래스터화(`direct_write.rs`)에만 있다. `Application::headless()`는 창을 열지 않을 뿐 그리지 않고, 그 headless 플랫폼도 Linux에만 있다. 기존 캡처 코드(`src/bin/*capture*`)도 없다. 그래서 창 없이 피아노 롤을 그릴 수 없어 넘겼다. 대안:
+영상 내보내기 시험 결과(당시): GPUI 0.2.2에는 창의 프레임을 CPU로 읽어 오는 공개 API가 없다. Windows 렌더러는 DirectX 스왑체인에 바로 그리고, 소스에서 GPU→CPU 복사(`D3D11_USAGE_STAGING`)는 DirectWrite 글리프 래스터화(`direct_write.rs`)에만 있다. `Application::headless()`는 창을 열지 않을 뿐 그리지 않고, 그 headless 플랫폼도 Linux에만 있다. 기존 캡처 코드(`src/bin/*capture*`)도 없다. 그래서 창 없이 피아노 롤을 그릴 수 없어 넘겼다. 대안:
 
 1. 피아노 롤 장면은 이미 데이터(`views/paint.rs`의 `DrawList`/`DrawOp`: 사각형, 다각형, 선, 그라데이션, 그림자, 텍스트, SVG)다. 이를 CPU 래스터라이저(예: `tiny-skia`, 텍스트는 `cosmic-text`/`fontdue`)로 그리면 창 없이 RGBA 프레임을 만들 수 있다. 새 의존성이 필요해 승인이 있어야 한다. UtauV(`RenderTargetBitmap`으로 오프스크린 렌더)에 가장 가깝다.
 2. 보이는 피아노 롤 창을 `Windows.Graphics.Capture`나 `PrintWindow(PW_RENDERFULLCONTENT)`로 찍는다. 창 크기·가림에 영향을 받고 Windows 전용이다.
 3. GPUI를 고쳐 프레임 읽기를 넣는다(포크 유지 부담).
 
 어느 쪽이든 FFmpeg는 설정 `FfmpegPath`만 쓴다(B-05).
+
+### 영상 내보내기
+
+완료(`rust/crates/openutau`, 대안 1):
+
+- 의존성: `tiny-skia` 0.11.4, `resvg` 0.45.1(SVG 아이콘, `usvg::fontdb`로 시스템 글꼴 찾기), `ttf-parser` 0.25.1(글리프 윤곽). 셋 다 GPUI가 이미 쓰던 것이라 `Cargo.lock`에는 `openutau`의 의존 줄 3개만 늘었다(`--offline`).
+- `video_raster.rs`: 피아노 롤이 창에 그리는 `DrawList`를 그대로 tiny-skia로 그린다. 사각형(모서리·테두리), 다각형, 선, 가로·세로 그라데이션, 그림자(겹친 사각형으로 근사), 글자(UI 글꼴 → Meiryo UI, Yu Gothic UI, Microsoft YaHei UI, Malgun Gothic 순으로 대체, 기준선은 `ASCENT_RATIO` 반올림), SVG 아이콘(색 입힘), 레이어 잘라내기. 그 사이에 배경 이미지(`UniformToFill`), 스탠딩, 아이콘을 불투명도와 함께 넣는다. 배율(0.5x/1x/2x)은 변환 행렬로 준다.
+- `PianoRoll::video_frame`: 프레임마다 재생 위치를 옮기고 `MaybeAutoScroll`·세로 따라가기를 하고, 재생 연출(`StepPlaybackAnimation`)과 립싱크를 프레임 간격(1/FPS)으로 진행한 뒤, 창과 같은 `scene`과 메뉴 막대 글자, 이미지 층을 `Frame`으로 넘긴다. 내보내는 동안 창은 `PlaybackClock`처럼 재생 중 모양이고 `VideoExportOverlay`(제목, "n / 전체 (%) ~남은 시간", Space 안내)를 덮는다. 재생 연출 타이머와 창 그리기의 립싱크는 이 동안 멈춘다.
+- `video_export.rs`: `VideoExportViewModel`(해상도 0.5/1/2, FPS 30/60/144), 프레임 수 `max(1, ceil(곡 길이 ms / 1000 × FPS))`, 크기 `(창 × 배율) & ~1`. `VideoEncoder`(nvenc → qsv → amf 시험, 8초 제한, 없으면 libx264, FFmpeg 경로별 기억). 인코딩·먹싱 인자는 C#과 같다(`-f rawvideo -pix_fmt bgra … -pix_fmt yuv420p -sws_flags fast_bilinear`, `-c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart`, 오디오가 없으면 `-an`). 프레임은 UI 스레드에서 장면을 만들고 작업 스레드에서 그려 stdin에 쓴다(한 장 앞서 겹침, C#의 `pendingWrite`). FFmpeg 오류는 stderr 마지막 6줄을 붙인다.
+- 믹스다운: `Playback::mixdown_job`이 기존 `write_mixdown`(내보내기 취소 토큰 공유)을 프레임과 동시에 돌린다. 취소할 때 낸 오류는 보이지 않는다. 실패하면 C#처럼 소리 없이 먹싱한다.
+- 대화상자 `views/dialogs/video_export.rs`(400×250, 제목, 해상도·FPS 콤보, 취소/확인, Enter/Escape). 메뉴는 C#처럼 파일 > 프로젝트 내보내기 맨 위. `OnMenuExportVideo` 순서를 따른다: 피아노 롤이 없으면 오류, 저장 안 된 프로젝트는 "먼저 저장" 안내, 대화상자, MP4 저장 대화상자, 렌더.
+- 실행: 설정 `FfmpegPath`가 없거나 파일이 아니면 거부한다(B-05). 임시 파일은 캐시의 `video_temp.wav`, `video_temp.mp4`와 대상 옆 `<이름>.exporting.mp4`. 성공하면 이것을 대상 파일로 바꾸고(`rename`), 실패·취소하면 셋 다 지운다. Space(두 창)와 재생 버튼이 취소다.
+- 테스트: 10초×30fps=300 프레임, 배율과 짝수 크기, FFmpeg 경로 거부, 인코딩·먹싱 인자, 가짜 인코더로 취소 시 임시 파일·대상이 남지 않음, 완료 시 대상 교체, 먹싱 실패 시 기존 대상 유지, 클립·배율·BGRA 순서, 실제 `notes_canvas`로 그린 노트 자리의 노트 색. PATH에 FFmpeg가 있으면 2초×30fps를 실제로 만들어 ffprobe로 60프레임, 2.000초를 확인한다(이 PC에서 통과).
+
+C#과 다른 점:
+
+- 취소: C#은 그때까지 그린 프레임으로 잘린 MP4를 만들고 "cancelled"를 띄운다. 여기서는 문서의 최소 검증대로 파일을 남기지 않는다.
+- C#은 먹싱 결과를 대상 파일에 바로 쓴다. 여기서는 옆 임시 파일에 쓴 뒤 바꿔서 실패해도 기존 파일이 남는다.
+- C#은 `FfmpegPath`가 없으면 PATH의 ffmpeg도 찾는다. B-05대로 설정만 쓴다(오류 문구에서 PATH 안내를 뺐다).
+- C#은 문서의 재생 위치(`SetPlayPosTickNotification`)를 옮겨 메인 창도 따라간다. 여기서는 피아노 롤만 옮기고, 끝나면 재생 위치는 그대로다.
+- 그리는 범위: `scene`의 `DrawList`, 메뉴 막대 머리글, 이미지만 그린다. GPUI 요소로 그리는 팝업, 텍스트 입력, 툴팁은 빠진다. 글자는 커닝 없이 글리프 진행폭으로 놓아 창과 몇 px 다를 수 있다. `BakeInsetShadows`는 그림자가 이미 사각형 줄이라 필요 없다. 확인 버튼은 accent 스타일이 없는 일반 버튼이다.
+
+남은 위험:
+
+- 오디오 렌더가 시작되기 전에 취소하면 새 내보내기 토큰이 취소 뒤에 만들어져 믹스다운이 끝까지 돈다(작업 스레드에서 기다리므로 UI는 멈추지 않는다).
 
 ### 외부 엔진
 

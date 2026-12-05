@@ -47,6 +47,9 @@ serde_json.workspace = true
 xxhash-rust = { version = "0.8", features = ["xxh32"] }
 zip = { version = "7", default-features = false, features = ["deflate"] }
 notify = "8"
+tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

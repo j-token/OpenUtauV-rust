@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -32,6 +33,7 @@ use crate::i18n::Strings;
 use crate::playback::{self, Playback, PlayPosChange};
 use crate::smooth::{is_wheel_step, ValueGlide, ZoomGlide};
 use crate::tracks_edit;
+use crate::video_export;
 use crate::window_layout::{self, WindowLayout};
 use crate::state::{
     clamp, view_constants as vc, window_title, PlaybackState, Point, Size, TracksViewModel,
@@ -219,6 +221,8 @@ pub struct MainWindow {
     daw: Option<Arc<DawManager>>,
     /// The options `SvpImportDialog` edits, kept for the next SVP import.
     svp_import_options: Rc<RefCell<SvpImportOptions>>,
+    /// `VideoRenderer.IsRenderingVideo`, with the flag that cancels it.
+    video_export: Option<Arc<AtomicBool>>,
     daw_document_jobs: futures::channel::mpsc::UnboundedSender<DocJob>,
     _daw_document_jobs: Task<()>,
     _phonemizer_results: Task<()>,
@@ -369,6 +373,7 @@ impl MainWindow {
             dark_title_bars: None,
             daw: None,
             svp_import_options: Rc::default(),
+            video_export: None,
             daw_document_jobs,
             _daw_document_jobs: daw_jobs_runner,
             _phonemizer_results: phonemizer_results,
@@ -399,8 +404,25 @@ impl MainWindow {
 
     /// Space in either window.
     pub fn play_or_pause(&mut self) {
+        if self.cancel_video_export() {
+            return;
+        }
         self.transport.play_or_pause(&mut self.doc);
         self.sync_playback();
+    }
+
+    /// `PlayOrPause` while a video renders: `VideoRenderer.Cancel`.
+    fn cancel_video_export(&self) -> bool {
+        let Some(cancel) = &self.video_export else {
+            return false;
+        };
+        cancel.store(true, Ordering::SeqCst);
+        true
+    }
+
+    pub fn show_progress(&mut self, progress: f64, info: String, cx: &mut Context<Self>) {
+        self.doc.notify(Notification::ProgressBar { progress, info });
+        cx.notify();
     }
 
     /// Alt+Space in the piano roll: plays the selected notes.
@@ -1104,6 +1126,7 @@ impl MainWindow {
             MenuCommand::Save | MenuCommand::SaveAs => self.save_as(cx, None),
             MenuCommand::ImportTracks => self.import_tracks_from_picker(window, cx),
             MenuCommand::ImportAudio => self.import_audio_from_picker(window, cx),
+            MenuCommand::ExportVideo => self.export_video(window, cx),
             MenuCommand::ExportUst => self.export_ust_beside_project(window, cx),
             MenuCommand::ExportUstTo => self.export_ust_to(window, cx),
             MenuCommand::ExportMidi => self.export_midi(window, cx),
@@ -2621,6 +2644,104 @@ impl MainWindow {
         .detach();
     }
 
+    /// `OnMenuExportVideo`: the piano roll must be open and the project saved.
+    fn export_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(piano_roll) = self.piano_roll else {
+            self.doc.notify(Notification::error("Please open the Piano Roll to export video."));
+            return;
+        };
+        if self.video_export.is_some() {
+            return;
+        }
+        if self.doc.project().file_path.is_empty() {
+            let caption = self.strings.get("dialogs.export.caption");
+            let message = self.strings.get("dialogs.export.savefirst");
+            message_box::show(window, cx, self.look(), message, caption, MessageBoxButtons::Ok, None, Box::new(|_, _| {}));
+            return;
+        }
+        let main_window = cx.entity().downgrade();
+        let main_handle = window.window_handle();
+        let on_confirm = Box::new(move |resolution_index: usize, fps_index: usize, _: &mut Window, cx: &mut App| {
+            // After the dialog has closed, so the file dialog belongs to the main window.
+            cx.defer(move |cx| {
+                let _ = main_handle.update(cx, |_, window, cx| {
+                    let _ = main_window.update(cx, |this, cx| {
+                        let (scale, fps) = (video_export::resolution(resolution_index), video_export::fps(fps_index));
+                        let pick = this.save_file_about_project("menu.file.exportvideo", &file_dialog::MP4, window);
+                        cx.spawn(async move |this, cx| {
+                            let Some(path) = pick.await else {
+                                return;
+                            };
+                            let path = if path.extension().is_some() { path } else { path.with_extension("mp4") };
+                            let _ = this.update(cx, |this, cx| this.start_video_export(piano_roll, path, fps, scale, cx));
+                        })
+                        .detach();
+                    });
+                });
+            });
+        });
+        crate::views::dialogs::video_export::open(window, cx, self.look(), on_confirm);
+    }
+
+    /// `VideoRenderer.RenderVideoAsync`.
+    fn start_video_export(&mut self, piano_roll: WindowHandle<PianoRoll>, path: PathBuf, fps: u32, scale: f32, cx: &mut Context<Self>) {
+        if self.video_export.is_some() {
+            return;
+        }
+        let Some(ffmpeg) = video_export::resolve_ffmpeg(&preferences::get().ffmpeg_path) else {
+            self.doc.notify(Notification::error(video_export::FFMPEG_NOT_FOUND));
+            return;
+        };
+        let size = piano_roll.update(cx, |_, window, _| PianoRoll::video_size(window)).ok();
+        let Some(size) = size.and_then(|(width, height)| video_export::frame_size(width, height, scale)) else {
+            self.doc.notify(Notification::error("Open the Piano Roll before exporting video."));
+            return;
+        };
+        let files = video_export::TempFiles::new(&PathManager::inst().cache_path, &path);
+        files.clear();
+        let (render, stop) = self.transport.mixdown_job(&self.doc, files.wav.clone());
+        let project = self.doc.project();
+        let duration_ms = project.time_axis.tick_pos_to_ms_pos(project.end_tick() as f64);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let job = video_export::Job {
+            ffmpeg,
+            files,
+            audio: video_export::AudioRender::spawn(render, stop),
+            size,
+            scale,
+            fps,
+            family: self.family,
+            time_axis: project.time_axis.clone(),
+            total_frames: video_export::total_frames(duration_ms, fps),
+            cancel: cancel.clone(),
+        };
+        self.video_export = Some(cancel);
+        let title = self.strings.get("videoexport.exporting").to_string();
+        let hint = self.strings.get("videoexport.cancelhint").to_string();
+        let _ = piano_roll.update(cx, |piano_roll, _, cx| piano_roll.begin_video(title, hint, cx));
+        cx.spawn(async move |this, cx| {
+            let outcome = video_export::run(job, piano_roll, this.clone(), cx).await;
+            let _ = piano_roll.update(cx, |piano_roll, _, cx| piano_roll.end_video(cx));
+            let _ = this.update(cx, |this, cx| {
+                this.video_export = None;
+                match outcome {
+                    video_export::Outcome::Exported(elapsed) => {
+                        let seconds = elapsed.as_secs();
+                        let info = format!("Video exported to {} in {:02}:{:02}.", path.display(), seconds / 60, seconds % 60);
+                        this.show_progress(0.0, info, cx);
+                    }
+                    video_export::Outcome::Cancelled => this.show_progress(0.0, "Video export cancelled.".to_string(), cx),
+                    video_export::Outcome::Failed(error) => {
+                        log::error!("Failed to render video: {error}");
+                        this.doc.notify(Notification::error(format!("Video export failed: {error}")));
+                        this.show_progress(0.0, String::new(), cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     fn load_file(&mut self, path: &Path) {
         if let Err(e) = self.try_load_file(path) {
             log::error!("Failed to open {}: {e:#}", path.display());
@@ -2962,6 +3083,7 @@ impl MainWindow {
             Some(Hit::PlaybackButton(index)) => {
                 match index {
                     0 => self.transport.seek_start(&mut self.doc),
+                    1 if self.cancel_video_export() => {}
                     1 => self.transport.play_or_pause(&mut self.doc),
                     2 => self.transport.pause(),
                     3 => self.transport.seek_end(&mut self.doc),
@@ -3634,6 +3756,7 @@ impl MainWindow {
                 self.after_edit();
                 return true;
             }
+            "space" if self.cancel_video_export() => {}
             "space" => self.transport.play_or_pause(&mut self.doc),
             "home" => self.transport.move_play_pos(&mut self.doc, 0),
             "end" => {

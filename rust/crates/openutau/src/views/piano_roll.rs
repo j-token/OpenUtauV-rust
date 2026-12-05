@@ -30,6 +30,7 @@ use crate::document::{has_range_selection, TrackMixCommand};
 use crate::i18n::Strings;
 use crate::state::{clamp, Point};
 use crate::theme::{font_size, line_height, Theme, UiFont};
+use crate::video_raster;
 use crate::views::chrome::{self, ScrollGeometry, ScrollPart, ScrollRange};
 use crate::views::main_window::MainWindow;
 use crate::views::menus;
@@ -502,6 +503,16 @@ pub struct PianoRoll {
     /// `IsProtectBrush`; it counts only while the part is DiffSinger, as the original turns it
     /// off when the part stops being one.
     protect_brush: bool,
+    /// `VideoRenderer.IsRenderingVideo`: the export steps the playback on its own clock.
+    video: Option<VideoState>,
+}
+
+struct VideoState {
+    /// `PlaybackClock` while the frames are taken.
+    now: Instant,
+    title: String,
+    status: String,
+    hint: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -704,6 +715,7 @@ impl PianoRoll {
             toolbar_tip: None,
             toolbar_tip_timer: None,
             protect_brush: false,
+            video: None,
         }
     }
 
@@ -1197,12 +1209,20 @@ impl PianoRoll {
 
     /// `MaybeAutoScrollVertical`.
     fn follow_vertically(&mut self, part: &UVoicePart, resolution: i32, params: &vertical_follow::Params) {
+        let now = Instant::now();
+        self.follow_vertically_by(part, resolution, params, |last| {
+            let dt = now.duration_since(*last).as_secs_f64();
+            *last = now;
+            dt
+        });
+    }
+
+    /// `dt` gives the seconds since the last step of the found note.
+    fn follow_vertically_by(&mut self, part: &UVoicePart, resolution: i32, params: &vertical_follow::Params, dt: impl FnOnce(&mut Instant) -> f64) {
         let Some(index) = vertical_follow::find_note(&part.notes, self.play_pos_tick - part.position, resolution) else {
             return;
         };
-        let now = Instant::now();
-        let dt = now.duration_since(self.vertical_follow_last_frame).as_secs_f64();
-        self.vertical_follow_last_frame = now;
+        let dt = dt(&mut self.vertical_follow_last_frame);
         let view = vertical_follow::View {
             track_offset: self.vm.track_offset,
             viewport_tracks: self.vm.viewport_tracks(),
@@ -1246,22 +1266,15 @@ impl PianoRoll {
         let Some(main) = self.main.upgrade() else {
             return false;
         };
-        let settings = playback_note::Settings::from_prefs(&preferences::get());
+        if self.video.is_some() {
+            return false;
+        }
         let now = Instant::now();
         let dt = now.duration_since(self.highlight_last_frame).as_secs_f32();
         self.highlight_last_frame = now;
         let main = main.read(cx);
         let playing = main.playback().is_playing();
-        let project = main.doc().project();
-        let target = if !settings.any() || !playing {
-            None
-        } else if seek || self.playback_note.active().is_none() {
-            self.vm.part(project).and_then(|part| playback_note::find_note_at_tick(project, part, self.play_pos_tick - part.position))
-        } else {
-            self.playback_note.active()
-        };
-        let tempo_scale = playback_note::orbit_tempo_scale(project.time_axis.get_bpm_at_tick(self.play_pos_tick));
-        let (changed, running) = self.playback_note.step(target, dt, &settings, playing, tempo_scale);
+        let (changed, running) = self.step_playback_highlight(main.doc().project(), seek, dt, playing);
         if running && !self.highlight_timer_running {
             self.highlight_timer_running = true;
             self.highlight_timer = Some(cx.spawn(async move |this, cx| loop {
@@ -1277,6 +1290,20 @@ impl PianoRoll {
             cx.notify();
         }
         running
+    }
+
+    /// `StepPlaybackAnimation`: returns whether the drawing changed and whether it still runs.
+    fn step_playback_highlight(&mut self, project: &UProject, seek: bool, dt: f32, playing: bool) -> (bool, bool) {
+        let settings = playback_note::Settings::from_prefs(&preferences::get());
+        let target = if !settings.any() || !playing {
+            None
+        } else if seek || self.playback_note.active().is_none() {
+            self.vm.part(project).and_then(|part| playback_note::find_note_at_tick(project, part, self.play_pos_tick - part.position))
+        } else {
+            self.playback_note.active()
+        };
+        let tempo_scale = playback_note::orbit_tempo_scale(project.time_axis.get_bpm_at_tick(self.play_pos_tick));
+        self.playback_note.step(target, dt, &settings, playing, tempo_scale)
     }
 
     /// `PhonemeCanvasPointerMoved` without an edit: the phoneme text box under the pointer is
@@ -1459,6 +1486,109 @@ impl PianoRoll {
     /// `PlayPosX`.
     fn play_pos_x(&self, part: &UVoicePart) -> f64 {
         self.vm.tick_tone_to_point((self.play_pos_tick - part.position) as f64, 0.0).0
+    }
+
+    /// `PlaybackClock.IsActive`: playing, or taking the frames of a video.
+    fn is_playing(&self, main: &MainWindow) -> bool {
+        self.video.is_some() || main.playback().is_playing()
+    }
+
+    /// The size of the window the frames are taken from.
+    pub fn video_size(window: &Window) -> (f32, f32) {
+        let layout = Self::layout(window);
+        (layout.width, layout.height)
+    }
+
+    /// `VideoExportOverlay` with its title and hint; the playback effects now step only with
+    /// [`Self::video_frame`].
+    pub fn begin_video(&mut self, title: String, hint: String, cx: &mut Context<Self>) {
+        self.video = Some(VideoState { now: Instant::now(), title, status: "...".to_string(), hint });
+        self.highlight_timer = None;
+        self.highlight_timer_running = false;
+        cx.notify();
+    }
+
+    pub fn set_video_status(&mut self, status: String, cx: &mut Context<Self>) {
+        if let Some(video) = self.video.as_mut() {
+            video.status = status;
+            cx.notify();
+        }
+    }
+
+    pub fn end_video(&mut self, cx: &mut Context<Self>) {
+        self.video = None;
+        self.playback_note = playback_note::PlaybackHighlight::default();
+        cx.notify();
+    }
+
+    /// One frame of `VideoRenderer`: `SetPlayPosTickNotification(tick)` with its auto scroll,
+    /// the playback animation and lip sync stepped by `step`, then the piano roll's drawing.
+    pub fn video_frame(&mut self, tick: i32, step: Duration, window: &Window, cx: &mut Context<Self>) -> Option<video_raster::Frame> {
+        let main = self.main.upgrade()?;
+        let video = self.video.as_mut()?;
+        video.now += step;
+        let now = video.now;
+        let main = main.read(cx);
+        let project = main.doc().project();
+        let layout = Self::layout(window);
+        let notes = layout.notes();
+        self.vm.set_bounds(project, (notes.w as f64, notes.h as f64));
+        let seek = self.play_pos_tick != tick;
+        self.play_pos_tick = tick;
+        let prefs = preferences::get().clone();
+        if let Some(part) = self.vm.part(project) {
+            if prefs.playback_auto_scroll != 0 {
+                let delta = self.vm.auto_scroll_delta(self.play_pos_x(part), prefs.playback_auto_scroll, prefs.play_pos_marker_margin);
+                self.vm.set_tick_offset(project, self.vm.tick_offset + delta);
+            }
+            if prefs.show_playback_vertical_follow {
+                let params = vertical_follow::Params::from_prefs(&prefs);
+                self.follow_vertically_by(part, project.resolution(), &params, |_| step.as_secs_f64());
+            }
+        }
+        self.step_playback_highlight(project, seek, step.as_secs_f32(), true);
+        let part = self.vm.part(project);
+        let singer = part.and_then(|part| project.tracks.get(part.track_no)).and_then(|track| track.singer_ref.as_ref());
+        self.singer_images.update(singer, prefs.show_portrait, prefs.show_icon);
+        if prefs.lip_sync_enabled {
+            let rel_tick = tick - part.map_or(0, |part| part.position);
+            let viseme = portrait::compute_viseme(&project.time_axis, part, rel_tick, true);
+            self.singer_images.update_lip_sync(viseme, prefs.lip_sync_interpolation, now);
+        }
+
+        let (mut below, behind_portrait) = self.scene(project, main, &layout, window);
+        let mut above = DrawList { layers: below.layers.split_off(behind_portrait) };
+        let family = main.family();
+        let theme = main.theme();
+        let mut menu_bar = Layer::default();
+        let items = menus::piano_roll_menu(main.strings());
+        let text_top = MENU_BAR_MARGIN + ((MENU_BAR_HEIGHT - line_height(font_size::UI)) / 2.0).round();
+        for (item, (x, width)) in items.iter().zip(menus::menu_bar_item_bounds(window, &items, family)) {
+            let text_width = menus::measure_text(window, &item.header, font_size::UI, family);
+            menu_bar.text(MENU_BAR_MARGIN + x + (width - text_width) / 2.0, text_top, item.header.clone(), font_size::UI, theme.foreground);
+        }
+        above.layers.push(menu_bar);
+
+        let mut images = Vec::new();
+        if let Some(path) = Some(std::path::PathBuf::from(&prefs.piano_roll_background_image)).filter(|path| !prefs.piano_roll_background_image.is_empty() && path.is_file()) {
+            let opacity = prefs.piano_roll_background_opacity.clamp(0.0, 1.0) as f32;
+            images.push(video_raster::FrameImage { source: video_raster::ImageSource::File(path), rect: notes, clip: Some(notes), opacity, cover: true });
+        }
+        if part.is_some() {
+            for (portrait, alpha) in self.singer_images.portrait_layers(now) {
+                let rect = Rect::new(notes.x + notes.w - portrait.width - 100.0, notes.y, portrait.width, portrait.height);
+                let source = video_raster::ImageSource::Bgra(portrait.image.clone());
+                images.push(video_raster::FrameImage { source, rect, clip: None, opacity: portrait.opacity * alpha, cover: false });
+            }
+        }
+        for (avatar, alpha) in self.singer_images.avatar_layers(now) {
+            let rect = Rect::new(TRACK_ACCENT_WIDTH - 1.0, ROW - 1.0, 50.0, 50.0);
+            let clip = Rect::new(TRACK_ACCENT_WIDTH, ROW, 48.0, 48.0);
+            images.push(video_raster::FrameImage { source: video_raster::ImageSource::Encoded(avatar), rect, clip: Some(clip), opacity: alpha, cover: true });
+        }
+        let frame = video_raster::Frame { background: theme.background, below, images, above };
+        cx.notify();
+        Some(frame)
     }
 
     /// Opens another part in this window, as a later double click does.
@@ -4405,7 +4535,7 @@ impl PianoRoll {
             Some(Drag::Select { temp, .. }) => self.selection.iter().chain(temp).copied().collect(),
             _ => self.selection.clone(),
         };
-        let playing = main.playback().is_playing();
+        let playing = self.is_playing(main);
         let effects = playback_note::Settings::from_prefs(&prefs);
         let playback_effects = |note, position| {
             let highlight = self.playback_note.highlight(note, effects.highlight);
@@ -4416,9 +4546,9 @@ impl PianoRoll {
         let phrases = if prefs.show_final_pitch || prefs.show_expressions { self.final_pitch_phrases(project, main, part) } else { Vec::new() };
         let final_pitch_phrases: &[Arc<RenderPhrase>] = if prefs.show_final_pitch { &phrases } else { &[] };
         let style = NoteStyle::new(&prefs, project, part);
-        notes_canvas(&mut notes_layer, &self.vm, project, part, &selection, theme, &style, notes, window, family, &playback_effects, &hover_glow, final_pitch_phrases);
+        notes_canvas(&mut notes_layer, &self.vm, project, part, &selection, theme, &style, notes, &measure, &playback_effects, &hover_glow, final_pitch_phrases);
         let doc = main.doc();
-        let is_playing = main.playback().is_playing();
+        let is_playing = playing;
         if !is_playing || has_range_selection(doc) {
             let (left, right) = if has_range_selection(doc) {
                 (doc.range_start_tick - part.position, doc.range_end_tick - part.position)
@@ -4803,8 +4933,7 @@ fn notes_canvas(
     theme: &Theme,
     style: &NoteStyle,
     area: Rect,
-    window: &Window,
-    family: &str,
+    measure: &dyn Fn(&str, f32) -> f32,
     playback_effects: &dyn Fn(playback_note::NoteRef, i32) -> (f32, playback_note::Motion),
     hover_glow: &dyn Fn(NoteId) -> f32,
     final_pitch_phrases: &[Arc<RenderPhrase>],
@@ -4864,7 +4993,7 @@ fn notes_canvas(
                 continue;
             }
             let effects = playback_effects((other.id, note.id), note.position);
-            note_body(layer, vm, other, index, offset, theme, style, area, window, family, OTHER_PART_OPACITY, false, effects, 0.0);
+            note_body(layer, vm, other, index, offset, theme, style, area, measure, OTHER_PART_OPACITY, false, effects, 0.0);
         }
     }
     for index in 0..part.notes.len() {
@@ -4874,7 +5003,7 @@ fn notes_canvas(
         }
         let selected = selection.contains(&note.id);
         let effects = playback_effects((part.id, note.id), note.position);
-        note_body(layer, vm, part, index, 0, theme, style, area, window, family, 1.0, selected, effects, hover_glow(note.id));
+        note_body(layer, vm, part, index, 0, theme, style, area, measure, 1.0, selected, effects, hover_glow(note.id));
     }
     let (show_pitch, show_vibrato) = {
         let prefs = preferences::get();
@@ -5177,8 +5306,7 @@ fn note_body(
     theme: &Theme,
     style: &NoteStyle,
     area: Rect,
-    window: &Window,
-    family: &str,
+    measure: &dyn Fn(&str, f32) -> f32,
     opacity: f32,
     selected: bool,
     (highlight, motion): (f32, playback_note::Motion),
@@ -5255,7 +5383,7 @@ fn note_body(
         return;
     }
     let size = if base_height + 5.0 < height { (12.0 * (height / base_height)) as i32 as f32 } else { 12.0 };
-    let measure = |text: &str| menus::measure_text(window, text, size, family) as f64;
+    let measure = |text: &str| measure(text, size) as f64;
     let mut lyric = note.lyric.clone();
     if measure(&lyric) + 5.0 > width {
         lyric = format!("{}..", lyric.chars().next().unwrap_or_default());
@@ -5304,15 +5432,17 @@ impl Render for PianoRoll {
         if self.singer_images.is_loading() {
             window.request_animation_frame();
         }
-        let now = std::time::Instant::now();
-        let viseme = if lip_sync {
-            let part = self.vm.part(project);
-            let rel_tick = self.play_pos_tick - part.map_or(0, |part| part.position);
-            portrait::compute_viseme(&project.time_axis, part, rel_tick, main.playback().is_playing())
-        } else {
-            None
-        };
-        self.singer_images.update_lip_sync(viseme, lip_sync_smooth, now);
+        let now = self.video.as_ref().map_or_else(std::time::Instant::now, |video| video.now);
+        if self.video.is_none() {
+            let viseme = if lip_sync {
+                let part = self.vm.part(project);
+                let rel_tick = self.play_pos_tick - part.map_or(0, |part| part.position);
+                portrait::compute_viseme(&project.time_axis, part, rel_tick, main.playback().is_playing())
+            } else {
+                None
+            };
+            self.singer_images.update_lip_sync(viseme, lip_sync_smooth, now);
+        }
         if self.singer_images.is_blending() {
             window.request_animation_frame();
         }
@@ -5385,6 +5515,24 @@ impl Render for PianoRoll {
                 gpui::deferred(gpui::anchored().position(point(px(popup.x), px(popup.y))).child(element)).with_priority(level + 1)
             })
             .collect();
+        // `VideoExportOverlay`.
+        let video_overlay = self.video.as_ref().map(|video| {
+            let line = |text: &str, size: f32, opacity: f32| {
+                div().text_size(px(size)).text_color(crate::theme::with_opacity(crate::theme::white(), opacity)).child(text.to_string())
+            };
+            div()
+                .absolute()
+                .size_full()
+                .bg(crate::theme::argb(170, 0, 0, 0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.0))
+                .child(line(&video.title, 28.0, 1.0).font_weight(gpui::FontWeight::SEMIBOLD))
+                .child(line(&video.status, 16.0, 0.85))
+                .child(line(&video.hint, 13.0, 0.6))
+        });
         let text_input = self.takes_text_input().then(|| {
             let entity = cx.entity();
             let focus = self.focus.clone();
@@ -5441,6 +5589,7 @@ impl Render for PianoRoll {
             .children(text_input)
             .child(render_menu_bar(&menu_items, self.bar_menu, &theme, family, window, cx))
             .children(popups)
+            .children(video_overlay)
             .into_any_element()
     }
 }
@@ -5631,6 +5780,57 @@ mod tests {
 
         assert_eq!(vm.tick_width, 716.0 / 1920.0);
         assert_eq!(vm.tick_offset, 960.0);
+    }
+
+    #[test]
+    fn a_video_frame_paints_a_note_in_its_colour_where_the_note_is() {
+        let (mut project, part_id) = project_with_part(0, 1920);
+        let note = project.create_note_at(60, 480, 480);
+        let UPart::Voice(part) = &mut project.parts[0] else { unreachable!() };
+        part.notes.push(note);
+        let mut phoneme = openutau_core::ustx::UPhoneme::default();
+        phoneme.parent = Some(0);
+        part.phonemes.push(phoneme);
+        let mut vm = NotesViewModel::new(part_id, 0);
+        vm.bounds = (400.0, 300.0);
+        vm.tick_width = 0.25;
+        vm.track_height = 20.0;
+        vm.tick_offset = 0.0;
+        vm.track_offset = (pc::MAX_TONE - 1 - 60 - 5) as f64;
+        let theme = Theme::for_theme_name("Light");
+        let style = NoteStyle { corner_radius: 2.0, opacity: 1.0, highlight_thickness: 0.0, track_color: None, rainbow: false, ghost_notes: false };
+        let area = Rect::new(60.0, 72.0, 400.0, 300.0);
+        let mut layer = Layer::clipped(area);
+        let part = project.parts[0].as_voice().unwrap();
+        let measure = |text: &str, size: f32| text.chars().count() as f32 * size * 0.6;
+        let effects = |_, _| (0.0, playback_note::Motion::default());
+        notes_canvas(&mut layer, &vm, &project, part, &[], &theme, &style, area, &measure, &effects, &|_| 0.0, &[]);
+        let frame = video_raster::Frame {
+            background: theme.background,
+            below: DrawList { layers: vec![layer] },
+            images: Vec::new(),
+            above: DrawList::default(),
+        };
+        let mut raster = video_raster::Rasterizer::new(480, 400, 1.0, "Segoe UI").unwrap();
+        let pixmap = raster.render(&frame);
+
+        let to_u8 = |value: f32| (value * 255.0).round() as i32;
+        let blend = |color: gpui::Rgba| {
+            let mix = |c: f32, b: f32| to_u8(c * color.a + b * (1.0 - color.a));
+            [mix(color.r, theme.background.r), mix(color.g, theme.background.g), mix(color.b, theme.background.b)]
+        };
+        let at = |x: f64, y: f64| {
+            let p = pixmap.pixel(area.x as u32 + x as u32, area.y as u32 + y as u32).unwrap();
+            [p.red() as i32, p.green() as i32, p.blue() as i32]
+        };
+        let close = |a: [i32; 3], b: [i32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 2);
+        // The note spans ticks 480..960 on row 5: x 121..240, y 101..119.
+        let (x, y) = vm.tick_tone_to_point(720.0, 60.0);
+        assert_eq!((x, y), (180.0, 100.0));
+        assert!(close(at(x, y + 4.0), blend(theme.accent1)), "{:?} vs {:?}", at(x, y + 4.0), blend(theme.accent1));
+        // Off the note the canvas stays as it was.
+        assert!(close(at(x, y - 10.0), blend(theme.background)));
+        assert!(close(at(60.0, y + 4.0), blend(theme.background)));
     }
 
     #[test]

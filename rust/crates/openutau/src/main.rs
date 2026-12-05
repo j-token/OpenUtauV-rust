@@ -17,6 +17,8 @@ mod smooth;
 mod state;
 mod theme;
 mod tracks_edit;
+mod video_export;
+mod video_raster;
 mod views;
 mod vlabeler;
 mod wave;

@@ -39,6 +39,7 @@ pub mod track_settings;
 pub mod transcribe;
 pub mod type_in;
 pub mod updater;
+pub mod video_export;
 pub mod voice_color_mapping;
 pub mod widgets;
 pub mod yaml_editor;
